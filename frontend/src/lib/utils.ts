@@ -51,23 +51,42 @@ export function extractToolFileTarget(
   return { path: p, startLine, endLine };
 }
 
-export function toolMeta(name: string): { label: string; category: string } {
-  const map: Record<string, { label: string; category: string }> = {
-    read_file: { label: '读取文件', category: 'fs' },
-    file_info: { label: '文件信息', category: 'fs' },
-    write_file: { label: '写入文件', category: 'fs' },
-    edit_file: { label: '编辑文件', category: 'fs' },
-    delete_file: { label: '删除文件', category: 'fs' },
-    mkdir: { label: '创建目录', category: 'fs' },
-    list_dir: { label: '列出目录', category: 'fs' },
-    find_files: { label: '查找文件', category: 'search' },
-    grep_search: { label: '代码检索', category: 'search' },
-    run_command: { label: '执行命令', category: 'exec' },
-    search_knowledge: { label: '检索知识库', category: 'rag' },
-    update_steps: { label: '更新任务进度', category: 'plan' },
-    ask_user: { label: '向用户提问', category: 'hitl' },
+export function toolMeta(name: string): { label: string; category: string; expandable: boolean } {
+  const map: Record<string, { label: string; category: string; expandable: boolean }> = {
+    search: { label: '联网搜索', category: 'web_search', expandable: true },
+    web_search: { label: '联网搜索', category: 'web_search', expandable: true },
+    web_fetch: { label: '阅读网页', category: 'web_fetch', expandable: true },
+    search_knowledge: { label: '检索知识库', category: 'rag', expandable: true },
+    get_time: { label: '获取当前时间', category: 'time', expandable: false },
+    update_steps: { label: '整理执行步骤', category: 'plan', expandable: false },
+    todo_write: { label: '整理执行步骤', category: 'plan', expandable: false },
+    ask_user: { label: '等待用户确认', category: 'hitl', expandable: false },
+    ask_user_question: { label: '向你确认', category: 'hitl', expandable: false },
+    read_file: { label: '读取文件', category: 'fs', expandable: true },
+    file_info: { label: '文件信息', category: 'fs', expandable: false },
+    write_file: { label: '写入文件', category: 'fs', expandable: true },
+    edit_file: { label: '编辑文件', category: 'fs', expandable: true },
+    delete_file: { label: '删除文件', category: 'fs', expandable: false },
+    mkdir: { label: '创建目录', category: 'fs', expandable: false },
+    list_dir: { label: '列出目录', category: 'fs', expandable: true },
+    find_files: { label: '查找文件', category: 'search', expandable: true },
+    grep_search: { label: '代码检索', category: 'search', expandable: true },
+    run_command: { label: '执行命令', category: 'exec', expandable: true },
   };
-  return map[name] || { label: name, category: 'tool' };
+  return map[name] || { label: name, category: 'tool', expandable: true };
+}
+
+function formatCompactUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.replace(/^www\./i, '');
+    const path = u.pathname === '/' ? '' : u.pathname.replace(/\/+$/, '');
+    const combined = host + path;
+    return combined.length > 44 ? combined.slice(0, 42) + '…' : combined;
+  } catch {
+    const stripped = raw.replace(/^https?:\/\/(www\.)?/i, '');
+    return stripped.length > 44 ? stripped.slice(0, 42) + '…' : stripped;
+  }
 }
 
 export function toolBrief(args?: string, name?: string): string {
@@ -75,6 +94,17 @@ export function toolBrief(args?: string, name?: string): string {
   try {
     const obj = JSON.parse(args) as Record<string, unknown>;
     if (!obj || typeof obj !== 'object') return '';
+    if (typeof obj.url === 'string' && obj.url.trim()) {
+      return formatCompactUrl(obj.url.trim());
+    }
+    if (typeof obj.query === 'string' && obj.query.trim()) {
+      const q = obj.query.trim();
+      return q.length > 44 ? q.slice(0, 42) + '…' : q;
+    }
+    if (typeof obj.q === 'string' && obj.q.trim()) {
+      const q = obj.q.trim();
+      return q.length > 44 ? q.slice(0, 42) + '…' : q;
+    }
     if (typeof obj.command === 'string') return obj.command.slice(0, 64);
     if (typeof obj.path === 'string') {
       const p = obj.path.replace(/\\/g, '/');
@@ -85,14 +115,15 @@ export function toolBrief(args?: string, name?: string): string {
     }
     if (typeof obj.file_path === 'string') return obj.file_path.replace(/\\/g, '/');
     if (typeof obj.pattern === 'string') return obj.pattern;
-    if (typeof obj.query === 'string') return obj.query;
     const firstKey = Object.keys(obj)[0];
     if (firstKey) {
       const v = String(obj[firstKey]);
-      return v.length > 48 ? v.slice(0, 48) + '…' : v;
+      if (/^https?:\/\//i.test(v)) return formatCompactUrl(v);
+      return v.length > 44 ? v.slice(0, 42) + '…' : v;
     }
   } catch {
-    return args.slice(0, 48);
+    if (/^https?:\/\//i.test(args.trim())) return formatCompactUrl(args.trim());
+    return args.slice(0, 44);
   }
   return '';
 }

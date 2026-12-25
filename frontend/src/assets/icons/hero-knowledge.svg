@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <defs>
+    <linearGradient id="hk-bg" x1="6" y1="6" x2="42" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#ec4899" stop-opacity="0.10"/>
+    </linearGradient>
+    <linearGradient id="hk-stroke" x1="10" y1="12" x2="38" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7c3aed"/>
+      <stop offset="100%" stop-color="#a855f7"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="40" height="40" rx="13" fill="url(#hk-bg)"/>
+  <rect x="4.75" y="4.75" width="38.5" height="38.5" rx="12.25" stroke="#7c3aed" stroke-opacity="0.22" stroke-width="1.5"/>
+  <path d="M13 16.5c0-1.4 1.1-2.5 2.5-2.5H22a2 2 0 0 1 2 2v17.5a2.5 2.5 0 0 0-2.5-2.5h-6a2.5 2.5 0 0 1-2.5-2.5v-12z" fill="#8b5cf6" fill-opacity="0.2" stroke="url(#hk-stroke)" stroke-width="1.8" stroke-linejoin="round"/>
+  <path d="M35 16.5c0-1.4-1.1-2.5-2.5-2.5H26a2 2 0 0 0-2 2v17.5a2.5 2.5 0 0 1 2.5-2.5h6a2.5 2.5 0 0 0 2.5-2.5v-12z" fill="#a855f7" fill-opacity="0.14" stroke="url(#hk-stroke)" stroke-width="1.8" stroke-linejoin="round"/>
+  <path d="M17 19h3.5M17 23.5h3.5M27.5 19H31M27.5 23.5H31" stroke="url(#hk-stroke)" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

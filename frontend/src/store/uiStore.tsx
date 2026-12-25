@@ -6,12 +6,15 @@ import type {
   SessionItem,
   TaskHistoryItem,
   ThemeMode,
+  ThemePreference,
   UserSettings,
   WorkbenchTab,
 } from '@/lib/types';
 
 export interface UIContextValue {
   theme: ThemeMode;
+  themePreference: ThemePreference;
+  setThemePreference: (p: ThemePreference) => void;
   setTheme: (t: ThemeMode) => void;
   toggleTheme: () => void;
   leftCollapsed: boolean;
@@ -43,14 +46,27 @@ export interface UIContextValue {
   setDeleteSessionTarget: React.Dispatch<React.SetStateAction<SessionItem | null>>;
   composerDraftInsert: { text: string; seq: number } | null;
   insertIntoComposer: (text: string) => void;
+  composerRestore: { text: string; seq: number } | null;
+  restoreToComposer: (text: string) => void;
+  requestedArtifactMatch: { content: string; seq: number } | null;
+  previewArtifactCode: (code: string) => void;
 }
 
 const UIContext = createContext<UIContextValue | null>(null);
 
 export function UIProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<ThemeMode>(
-    () => (localStorage.getItem('flintway_theme') === 'light' ? 'light' : 'dark')
+  const [themePreference, setThemePreferenceState] = useState<ThemePreference>(() => {
+    const saved = localStorage.getItem('flintway_theme');
+    if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    return 'system';
+  });
+  const [systemTheme, setSystemTheme] = useState<ThemeMode>(() =>
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches
+      ? 'light'
+      : 'dark'
   );
+  const theme: ThemeMode = themePreference === 'system' ? systemTheme : themePreference;
+
   const [leftCollapsed, setLeftCollapsed] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
@@ -72,17 +88,32 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
   const [newSessionModalOpen, setNewSessionModalOpen] = useState(false);
   const [deleteSessionTarget, setDeleteSessionTarget] = useState<SessionItem | null>(null);
   const [composerDraftInsert, setComposerDraftInsert] = useState<{ text: string; seq: number } | null>(null);
+  const [composerRestore, setComposerRestore] = useState<{ text: string; seq: number } | null>(null);
+  const [requestedArtifactMatch, setRequestedArtifactMatch] = useState<{ content: string; seq: number } | null>(null);
 
-  const setTheme = useCallback((t: ThemeMode) => {
-    setThemeState(t);
-    localStorage.setItem('flintway_theme', t);
-    document.documentElement.setAttribute('data-theme', t);
-    document.documentElement.classList.toggle('dark', t === 'dark');
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const onChange = (ev: MediaQueryListEvent) => setSystemTheme(ev.matches ? 'light' : 'dark');
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
   }, []);
 
+  const setThemePreference = useCallback((p: ThemePreference) => {
+    setThemePreferenceState(p);
+    localStorage.setItem('flintway_theme', p);
+  }, []);
+
+  const setTheme = useCallback(
+    (t: ThemeMode) => {
+      setThemePreference(t);
+    },
+    [setThemePreference]
+  );
+
   const toggleTheme = useCallback(() => {
-    setTheme(theme === 'dark' ? 'light' : 'dark');
-  }, [theme, setTheme]);
+    setThemePreference(theme === 'dark' ? 'light' : 'dark');
+  }, [theme, setThemePreference]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -146,6 +177,17 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
     setComposerDraftInsert((prev) => ({ text, seq: (prev?.seq || 0) + 1 }));
   }, []);
 
+  const restoreToComposer = useCallback((text: string) => {
+    setComposerRestore((prev) => ({ text, seq: (prev?.seq || 0) + 1 }));
+  }, []);
+
+  const previewArtifactCode = useCallback((code: string) => {
+    setRequestedArtifactMatch((prev) => ({ content: code, seq: (prev?.seq || 0) + 1 }));
+    setActiveView('chat');
+    setWorkbenchTab('artifact');
+    setRightOpen(true);
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
@@ -153,7 +195,7 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
         setCmdPaletteOpen((v) => !v);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setNewSessionModalOpen(true);
+        setCmdPaletteOpen((v) => !v);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         setLeftCollapsed((v) => !v);
@@ -169,6 +211,8 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<UIContextValue>(
     () => ({
       theme,
+      themePreference,
+      setThemePreference,
       setTheme,
       toggleTheme,
       leftCollapsed,
@@ -198,9 +242,15 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
       setDeleteSessionTarget,
       composerDraftInsert,
       insertIntoComposer,
+      composerRestore,
+      restoreToComposer,
+      requestedArtifactMatch,
+      previewArtifactCode,
     }),
     [
       theme,
+      themePreference,
+      setThemePreference,
       setTheme,
       toggleTheme,
       leftCollapsed,
@@ -221,6 +271,10 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
       deleteSessionTarget,
       composerDraftInsert,
       insertIntoComposer,
+      composerRestore,
+      restoreToComposer,
+      requestedArtifactMatch,
+      previewArtifactCode,
     ]
   );
 

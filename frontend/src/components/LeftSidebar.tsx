@@ -7,13 +7,19 @@ import {
   Download,
   Edit2,
   FileCode2,
-  MessageSquare,
+  Loader2,
   MoreHorizontal,
-  Plus,
-  Search,
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  IconCommand,
+  IconModels,
+  IconNewChat,
+  IconPrompt,
+  IconSearch,
+  IconSettings,
+} from '@/assets/icons';
 import { toast } from 'sonner';
 import {
   buildSessionMarkdown,
@@ -22,7 +28,7 @@ import {
   sanitizeFilename,
 } from '@flint-way/utils';
 import { api } from '@/lib/api';
-import { useUIStore, useWorkbenchStore } from '@/store/useFlintwayStore';
+import { useChatStore, useUIStore, useWorkbenchStore } from '@/store/useFlintwayStore';
 import { cn } from '@/lib/utils';
 import type { SessionItem } from '@/lib/types';
 import {
@@ -51,6 +57,9 @@ export function LeftSidebar() {
   const {
     leftCollapsed,
     setLeftCollapsed,
+    activeView,
+    setActiveView,
+    setCmdPaletteOpen,
     setDeleteSessionTarget,
   } = useUIStore();
   const {
@@ -61,6 +70,7 @@ export function LeftSidebar() {
     renameSession,
     archiveSession,
   } = useWorkbenchStore();
+  const { streamingSessionIds } = useChatStore();
 
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
@@ -119,11 +129,17 @@ export function LeftSidebar() {
     if (creating) return;
     setCreating(true);
     try {
+      setActiveView('chat');
       await createSession('');
       closeOnMobile();
     } finally {
       setCreating(false);
     }
+  };
+
+  const handleNavView = (target: 'knowledge' | 'models' | 'settings') => {
+    setActiveView(activeView === target ? 'chat' : target);
+    closeOnMobile();
   };
 
   const submitRename = async (s: SessionItem) => {
@@ -163,54 +179,47 @@ export function LeftSidebar() {
       {/* Mobile Backdrop */}
       <div
         onClick={() => setLeftCollapsed(true)}
-        className="fixed inset-0 z-30 bg-black/50 backdrop-blur-[1px] md:hidden"
+        className="fw-overlay-anim fixed inset-0 z-30 bg-black/50 backdrop-blur-[1px] md:hidden"
       />
 
-      <aside className="fixed inset-y-0 left-0 z-40 flex h-full w-64 shrink-0 flex-col overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl md:static md:z-auto md:shadow-none">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2.5">
-          <span className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
-            <MessageSquare className="h-3.5 w-3.5" />
-            历史对话
-          </span>
-          <div className="flex items-center gap-1">
+      <aside className="fw-slide-left fixed inset-y-0 left-0 z-40 flex h-full w-64 shrink-0 flex-col overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] shadow-xl md:static md:z-auto md:shadow-none">
+        {/* Compact New Chat & Search */}
+        <div className="px-3 pt-3.5 pb-2.5 space-y-2.5">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               disabled={creating}
               onClick={() => void handleInstantNewSession()}
               title="一键新建空白对话（首条消息自动起标题）"
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
+              className="group fw-card-lift flex flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/25 bg-[var(--bg-surface)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--text-primary)] shadow-xs hover:border-[var(--accent)]/45 disabled:opacity-50 cursor-pointer"
             >
-              <Plus className="h-3 w-3" />
-              <span>新对话</span>
+              <IconNewChat className="fw-icon-pop h-4 w-4 text-[var(--accent)]" />
+              <span>开启新对话</span>
             </button>
             <button
               type="button"
               onClick={() => setLeftCollapsed(true)}
               title="关闭侧栏"
-              className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] md:hidden cursor-pointer"
+              className="rounded-xl p-2 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] md:hidden cursor-pointer"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
-        </div>
 
-        {/* Search Input */}
-        <div className="border-b border-[var(--border-subtle)] px-2.5 py-2">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--text-muted)]" />
+            <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索历史对话…"
-              className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-base)] py-1 pl-7 pr-6 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+              placeholder="搜索对话…"
+              className="w-full rounded-xl border border-transparent bg-[var(--bg-hover)] py-1.5 pl-8.5 pr-7 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-all focus-visible:border-[var(--accent)]/40 focus-visible:bg-[var(--bg-surface)] focus-visible:outline-none"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery('')}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <X className="h-3 w-3" />
               </button>
@@ -219,34 +228,36 @@ export function LeftSidebar() {
         </div>
 
         {/* Sessions List (Grouped by Time) */}
-        <div className="flex-1 overflow-y-auto px-1.5 py-2 space-y-3">
+        <div className="flex-1 overflow-y-auto px-2 py-1 space-y-3">
           {groupedActive.length === 0 ? (
             <div className="px-3 py-8 text-center text-xs text-[var(--text-muted)]">
-              {normalizedQuery ? '未找到匹配的历史对话' : '暂无历史对话，点击右上角新建'}
+              {normalizedQuery ? '未找到匹配的对话' : '暂无历史对话'}
             </div>
           ) : (
             groupedActive.map((group) => (
               <div key={group.label} className="space-y-0.5">
-                <div className="px-2 py-0.5 text-[10px] font-semibold tracking-wider text-[var(--text-muted)]">
+                <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)]">
                   {group.label}
                 </div>
                 {group.items.map((s) => {
-                  const active = s.id === currentSessionId;
+                  const active = activeView === 'chat' && s.id === currentSessionId;
+                  const isStreamingThis = streamingSessionIds.includes(s.id);
                   const isRenaming = renamingId === s.id;
                   return (
                     <div
                       key={s.id}
                       onClick={() => {
                         if (!isRenaming) {
+                          setActiveView('chat');
                           void switchSession(s.id);
                           closeOnMobile();
                         }
                       }}
                       className={cn(
-                        'group flex items-center justify-between rounded-md px-2.5 py-1.5 text-xs transition-colors cursor-pointer',
+                        'group flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-[13px] transition-colors cursor-pointer',
                         active
-                          ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] font-medium border border-[var(--border-subtle)]'
-                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] border border-transparent'
+                          ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                       )}
                     >
                       {isRenaming ? (
@@ -264,7 +275,20 @@ export function LeftSidebar() {
                         />
                       ) : (
                         <>
-                          <span className="truncate">{s.title || s.id}</span>
+                          <span className="flex min-w-0 flex-1 items-center gap-2">
+                            {isStreamingThis && (
+                              <Loader2
+                                className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]"
+                                aria-label="正在生成"
+                              />
+                            )}
+                            <span className="truncate">{s.title || s.id}</span>
+                          </span>
+                          {isStreamingThis && (
+                            <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
+                              生成中
+                            </span>
+                          )}
                           <div
                             className="flex items-center opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity"
                             onClick={(e) => e.stopPropagation()}
@@ -331,6 +355,7 @@ export function LeftSidebar() {
                     <div
                       key={s.id}
                       onClick={() => {
+                        setActiveView('chat');
                         void switchSession(s.id);
                         closeOnMobile();
                       }}
@@ -354,6 +379,65 @@ export function LeftSidebar() {
               )}
             </div>
           )}
+        </div>
+
+        {/* Bottom Navigation Footer (Claude-inspired semantic duotone icons) */}
+        <div className="border-t border-[var(--border-subtle)] px-2.5 py-2.5 space-y-1">
+          <button
+            type="button"
+            onClick={() => {
+              setCmdPaletteOpen(true);
+              closeOnMobile();
+            }}
+            className="group flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              <IconCommand className="fw-icon-pop h-4 w-4 text-sky-600/85 dark:text-sky-400/85" />
+              <span>快速搜索与命令</span>
+            </span>
+            <kbd className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+              Ctrl+K
+            </kbd>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleNavView('knowledge')}
+            className={cn(
+              'group flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs transition-colors cursor-pointer',
+              activeView === 'knowledge'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-hover)] font-medium'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            )}
+          >
+            <IconPrompt className="fw-icon-pop h-4 w-4 text-amber-600/85 dark:text-amber-400/85" />
+            <span>系统提示词</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleNavView('models')}
+            className={cn(
+              'group flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs transition-colors cursor-pointer',
+              activeView === 'models'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-hover)] font-medium'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            )}
+          >
+            <IconModels className="fw-icon-pop h-4 w-4 text-violet-600/85 dark:text-violet-400/85" />
+            <span>模型配置</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleNavView('settings')}
+            className={cn(
+              'group flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs transition-colors cursor-pointer',
+              activeView === 'settings'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-hover)] font-medium'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            )}
+          >
+            <IconSettings className="fw-icon-pop h-4 w-4 text-emerald-600/85 dark:text-emerald-400/85" />
+            <span>外观与设置</span>
+          </button>
         </div>
       </aside>
     </>

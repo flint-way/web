@@ -1,12 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Command } from 'cmdk';
-import { ArrowUp, Folder, FolderOpen, Search, Upload } from 'lucide-react';
+import { MessageSquare, Search, Upload } from 'lucide-react';
 import { toast } from 'sonner';
-import { createWindowFileDropListener } from '@flint-way/utils';
 import { useFlintway } from '@/store/useFlintwayStore';
-import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
   Dialog,
   DialogContent,
@@ -14,38 +11,45 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { cn } from '@/lib/utils';
-import type { WorkspaceBrowseData } from '@/lib/types';
 
 export function CommandPalette() {
   const {
     cmdPaletteOpen,
     setCmdPaletteOpen,
-    setNewSessionModalOpen,
+    sessions,
+    currentSessionId,
+    createSession,
+    switchSession,
+    setActiveView,
     toggleTheme,
+    setThemePreference,
     setLeftCollapsed,
     openWorkbenchTab,
+    queuedCount,
     clearQueue,
     pickAttachments,
     recordTaskHistory,
   } = useFlintway();
 
+  const recentSessions = useMemo(
+    () => sessions.filter((s) => !s.archived).slice(0, 20),
+    [sessions]
+  );
+
   const commands = useMemo(
     () => [
       {
-        name: '新建会话',
-        hint: 'Ctrl+K',
-        run: () => setNewSessionModalOpen(true),
+        name: '新建空白对话',
+        hint: '对话',
+        run: () => {
+          setActiveView('chat');
+          void createSession('');
+        },
       },
       {
-        name: '切换深 / 浅主题',
-        hint: '外观',
-        run: () => toggleTheme(),
-      },
-      {
-        name: '切换左侧历史会话栏',
-        hint: 'Ctrl+B',
-        run: () => setLeftCollapsed((v) => !v),
+        name: '打开右侧知识库面板',
+        hint: 'RAG',
+        run: () => openWorkbenchTab('knowledge'),
       },
       {
         name: '打开右侧 Artifact 预览窗',
@@ -58,8 +62,26 @@ export function CommandPalette() {
         run: () => void pickAttachments(),
       },
       {
-        name: '打开知识库与提示词',
-        hint: '知识库',
+        name: '切换深 / 浅主题',
+        hint: '外观',
+        run: () => toggleTheme(),
+      },
+      {
+        name: '主题跟随系统',
+        hint: '外观',
+        run: () => {
+          setThemePreference('system');
+          toast.success('已切换为跟随系统主题');
+        },
+      },
+      {
+        name: '切换左侧历史对话栏',
+        hint: 'Ctrl+B',
+        run: () => setLeftCollapsed((v) => !v),
+      },
+      {
+        name: '打开系统提示词',
+        hint: '提示词',
         run: () => openWorkbenchTab('config'),
       },
       {
@@ -72,11 +94,15 @@ export function CommandPalette() {
         hint: 'Ctrl+,',
         run: () => openWorkbenchTab('settings'),
       },
-      {
-        name: '清空插队队列',
-        hint: 'Queue',
-        run: () => void clearQueue(),
-      },
+      ...(queuedCount > 0
+        ? [
+            {
+              name: '清空插队队列',
+              hint: 'Queue',
+              run: () => void clearQueue(),
+            },
+          ]
+        : []),
       {
         name: '关于 Flintway Web',
         hint: '品牌',
@@ -84,11 +110,14 @@ export function CommandPalette() {
       },
     ],
     [
-      setNewSessionModalOpen,
+      setActiveView,
+      createSession,
       toggleTheme,
+      setThemePreference,
       setLeftCollapsed,
       openWorkbenchTab,
       pickAttachments,
+      queuedCount,
       clearQueue,
     ]
   );
@@ -101,207 +130,73 @@ export function CommandPalette() {
             <Search className="mr-2 h-4 w-4 shrink-0 text-[var(--text-muted)]" />
             <Command.Input
               autoFocus
-              placeholder="搜索命令…"
+              placeholder="搜索历史对话或快捷命令…"
               className="h-10 w-full bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
           </div>
-          <Command.List className="max-h-72 overflow-y-auto p-1.5">
+          <Command.List className="max-h-80 overflow-y-auto p-1.5">
             <Command.Empty className="py-6 text-center text-xs text-[var(--text-muted)]">
-              没有匹配的命令
+              没有匹配的对话或命令
             </Command.Empty>
-            {commands.map((c) => (
-              <Command.Item
-                key={c.name}
-                value={`${c.name} ${c.hint}`}
-                onSelect={() => {
-                  setCmdPaletteOpen(false);
-                  c.run();
-                  recordTaskHistory(c.name);
-                }}
-                className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-2 text-xs aria-selected:bg-[var(--accent-soft)] aria-selected:text-[var(--accent-hover)]"
+            {recentSessions.length > 0 && (
+              <Command.Group
+                heading="历史对话"
+                className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-[var(--text-muted)]"
               >
-                <span>{c.name}</span>
-                <span className="text-[11px] text-[var(--text-muted)]">{c.hint}</span>
-              </Command.Item>
-            ))}
+                {recentSessions.map((s) => {
+                  const title = s.title || s.id;
+                  const isCurrent = s.id === currentSessionId;
+                  return (
+                    <Command.Item
+                      key={s.id}
+                      value={`会话 对话 ${title} ${s.id}`}
+                      onSelect={() => {
+                        setCmdPaletteOpen(false);
+                        setActiveView('chat');
+                        void switchSession(s.id);
+                      }}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs aria-selected:bg-[var(--accent-soft)] aria-selected:text-[var(--accent-hover)]"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                        <span className="truncate">{title}</span>
+                      </span>
+                      {isCurrent && (
+                        <span className="shrink-0 rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                          当前
+                        </span>
+                      )}
+                    </Command.Item>
+                  );
+                })}
+              </Command.Group>
+            )}
+            <Command.Group
+              heading="快捷操作"
+              className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-[var(--text-muted)]"
+            >
+              {commands.map((c) => (
+                <Command.Item
+                  key={c.name}
+                  value={`${c.name} ${c.hint}`}
+                  onSelect={() => {
+                    setCmdPaletteOpen(false);
+                    c.run();
+                    recordTaskHistory(c.name);
+                  }}
+                  className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-2 text-xs aria-selected:bg-[var(--accent-soft)] aria-selected:text-[var(--accent-hover)]"
+                >
+                  <span>{c.name}</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">{c.hint}</span>
+                </Command.Item>
+              ))}
+            </Command.Group>
           </Command.List>
           <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 text-[10px] text-[var(--text-muted)]">
             <span>↑↓ 选择 · Enter 执行 · Esc 关闭</span>
-            <span>Ctrl+Shift+P</span>
+            <span>Ctrl+K / Ctrl+Shift+P</span>
           </div>
         </Command>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-export function WorkspaceBrowserModal() {
-  const { workspaceModalOpen, setWorkspaceModalOpen, workdir, changeWorkspace } = useFlintway();
-  const [pathInput, setPathInput] = useState('');
-  const [data, setData] = useState<WorkspaceBrowseData | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  const browse = async (target?: string) => {
-    setLoading(true);
-    try {
-      const res = await api.browseWorkspace(target);
-      if (!res.ok) throw new Error(res.error || '无法读取目录');
-      setData(res);
-      setPathInput(res.path);
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (workspaceModalOpen) {
-      void browse(workdir || '');
-    }
-  }, [workspaceModalOpen, workdir]);
-
-  const handleChoose = async () => {
-    if (!data?.path) return;
-    const ok = await changeWorkspace(data.path);
-    if (ok) setWorkspaceModalOpen(false);
-  };
-
-  return (
-    <Dialog open={workspaceModalOpen} onOpenChange={setWorkspaceModalOpen}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>选择工作区目录</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-2.5">
-          <div className="flex gap-2">
-            <Input
-              value={pathInput}
-              onChange={(e) => setPathInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  void browse(pathInput.trim());
-                }
-              }}
-              placeholder="输入目录路径，回车前往"
-            />
-            <Button variant="secondary" size="sm" onClick={() => void browse(pathInput.trim())}>
-              前往
-            </Button>
-          </div>
-
-          {data?.roots && data.roots.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {data.roots.map((r) => (
-                <button
-                  key={r.path}
-                  type="button"
-                  onClick={() => void browse(r.path)}
-                  className={cn(
-                    'rounded-md border px-2 py-0.5 text-[11px] cursor-pointer',
-                    r.path === data.path
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-hover)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                  )}
-                >
-                  {r.name}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="h-56 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-base)] p-1.5 space-y-0.5">
-            {loading ? (
-              <div className="py-10 text-center text-xs text-[var(--text-muted)]">读取目录中…</div>
-            ) : (
-              <>
-                {data?.parent && (
-                  <button
-                    type="button"
-                    onClick={() => void browse(data.parent)}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                  >
-                    <ArrowUp className="h-3.5 w-3.5" />
-                    <span>上一级</span>
-                  </button>
-                )}
-                {(data?.dirs || []).map((d) => (
-                  <button
-                    key={d.path}
-                    type="button"
-                    onClick={() => void browse(d.path)}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                  >
-                    <Folder className="h-3.5 w-3.5 text-amber-400" />
-                    <span className="truncate">{d.name}</span>
-                  </button>
-                ))}
-                {!data?.parent && (!data?.dirs || data.dirs.length === 0) && (
-                  <div className="py-10 text-center text-xs text-[var(--text-muted)]">
-                    没有可进入的子目录
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-        <DialogFooter className="justify-between">
-          <span className="max-w-[240px] truncate font-mono text-[11px] text-[var(--text-muted)]">
-            {data?.path || ''}
-          </span>
-          <div className="flex gap-2">
-            <Button variant="ghost" onClick={() => setWorkspaceModalOpen(false)}>
-              取消
-            </Button>
-            <Button onClick={handleChoose}>选择此目录</Button>
-          </div>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-export function NewSessionModal() {
-  const { newSessionModalOpen, setNewSessionModalOpen, createSession } = useFlintway();
-  const [title, setTitle] = useState('');
-
-  useEffect(() => {
-    if (newSessionModalOpen) setTitle('');
-  }, [newSessionModalOpen]);
-
-  const handleCreate = async () => {
-    setNewSessionModalOpen(false);
-    await createSession(title.trim() || '新会话');
-  };
-
-  return (
-    <Dialog open={newSessionModalOpen} onOpenChange={setNewSessionModalOpen}>
-      <DialogContent className="max-w-sm">
-        <DialogHeader>
-          <DialogTitle>新建对话</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-2">
-          <label className="text-xs text-[var(--text-secondary)]">会话标题</label>
-          <Input
-            autoFocus
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                void handleCreate();
-              }
-            }}
-            placeholder="例如：核心引擎重构"
-          />
-        </div>
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => setNewSessionModalOpen(false)}>
-            取消
-          </Button>
-          <Button onClick={handleCreate}>创建</Button>
-        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -350,20 +245,73 @@ export function DragDropOverlay() {
 
   useEffect(() => {
     if (caps.hostBridge) return; // 桌面端由 Wails EnableFileDrop 零拷贝接管
-    return createWindowFileDropListener({
-      onActiveChange: setActive,
-      onDropFiles: (files) => void uploadFiles(files),
-    });
+    let depth = 0;
+
+    const isFileDrag = (e: DragEvent) =>
+      Array.from(e.dataTransfer?.types || []).includes('Files');
+    const isInsideKnowledge = (target: EventTarget | null) =>
+      target instanceof Element && Boolean(target.closest('[data-knowledge-dropzone="true"]'));
+
+    const onDragEnter = (e: DragEvent) => {
+      if (!isFileDrag(e)) return;
+      if (isInsideKnowledge(e.target)) {
+        depth = 0;
+        setActive(false);
+        return;
+      }
+      e.preventDefault();
+      depth += 1;
+      setActive(true);
+    };
+
+    const onDragOver = (e: DragEvent) => {
+      if (!isFileDrag(e)) return;
+      if (isInsideKnowledge(e.target)) {
+        setActive(false);
+        return;
+      }
+      e.preventDefault();
+      setActive(true);
+    };
+
+    const onDragLeave = (e: DragEvent) => {
+      if (isInsideKnowledge(e.target)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setActive(false);
+    };
+
+    const onDrop = (e: DragEvent) => {
+      depth = 0;
+      setActive(false);
+      if (isInsideKnowledge(e.target)) return;
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      const files = Array.from(e.dataTransfer?.files || []);
+      if (files.length) void uploadFiles(files);
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+    };
   }, [uploadFiles, caps.hostBridge]);
 
   if (!active) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs">
-      <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-[var(--accent)] bg-[var(--bg-surface)] px-10 py-8 text-center shadow-2xl">
-        <Upload className="h-8 w-8 text-[var(--accent)]" />
-        <div className="text-sm font-semibold text-[var(--text-primary)]">松开以添加附件</div>
-        <div className="text-xs text-[var(--text-muted)]">支持图片、PDF、Markdown 与文本文件</div>
+    <div className="fw-overlay-anim fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4">
+      <div className="fw-popover-anim flex flex-col items-center gap-2.5 rounded-2xl border-2 border-dashed border-[var(--accent)]/80 bg-[var(--bg-surface)]/95 px-12 py-9 text-center shadow-2xl">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+          <Upload className="h-6 w-6" />
+        </div>
+        <div className="text-sm font-semibold text-[var(--text-primary)]">松开即可添加为对话附件</div>
+        <div className="text-xs text-[var(--text-muted)]">支持图片、PDF、Markdown、JSON 与纯文本文件</div>
       </div>
     </div>
   );

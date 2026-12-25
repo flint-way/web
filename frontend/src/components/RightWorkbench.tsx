@@ -5,12 +5,16 @@ import { ArtifactPane } from '@/components/workbench/ArtifactPane';
 import { KnowledgePane } from '@/components/workbench/KnowledgePane';
 
 export function RightWorkbench() {
-  const { activeView, rightOpen, setRightOpen, workbenchTab, setWorkbenchTab } = useUIStore();
+  const { rightOpen, setRightOpen, workbenchTab, setWorkbenchTab } = useUIStore();
   const [width, setWidth] = useState(440);
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
     if (!dragging) return;
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
     const onMove = (e: MouseEvent) => {
       const next = Math.min(760, Math.max(320, window.innerWidth - e.clientX));
       setWidth(next);
@@ -19,31 +23,38 @@ export function RightWorkbench() {
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     return () => {
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
   }, [dragging]);
 
-  if (activeView !== 'chat' || !rightOpen) return null;
+  if (!rightOpen) return null;
 
   const isKnowledge = workbenchTab === 'knowledge';
 
   return (
     <>
+      {/* Pointer-capture shield during resize so iframes cannot swallow mousemove */}
+      {dragging && <div className="fixed inset-0 z-50 cursor-col-resize" />}
+
       {/* Mobile Backdrop */}
       <div
         onClick={() => setRightOpen(false)}
-        className="fixed inset-0 z-30 bg-black/50 backdrop-blur-[1px] md:hidden"
+        className="fw-overlay-anim fixed inset-0 z-30 bg-black/50 backdrop-blur-[1px] md:hidden"
       />
 
       <aside
         style={{ width: `${width}px` }}
-        className="fixed inset-y-0 right-0 z-40 flex h-full max-w-[92vw] shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl md:static md:z-auto md:max-w-none md:shadow-none"
+        className="fw-slide-right fixed inset-y-0 right-0 z-40 flex h-full max-w-[92vw] shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl md:static md:z-auto md:max-w-none md:shadow-none"
       >
         {/* Resize Handle (Desktop) */}
         <div
           onMouseDown={() => setDragging(true)}
-          className="absolute left-0 top-0 bottom-0 z-10 hidden w-1 cursor-col-resize hover:bg-[var(--accent)]/60 md:block"
+          className={`absolute left-0 top-0 bottom-0 z-10 hidden w-1.5 -translate-x-1/2 cursor-col-resize transition-colors md:block ${
+            dragging ? 'bg-[var(--accent)]' : 'hover:bg-[var(--accent)]/60'
+          }`}
         />
 
         {/* Header Tabs */}

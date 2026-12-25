@@ -1,4 +1,5 @@
 export type ThemeMode = 'dark' | 'light';
+export type ThemePreference = 'system' | 'dark' | 'light';
 export type PlatformMode = 'web' | 'desktop';
 export type PermissionMode = 'readonly' | 'ask' | 'fast' | 'auto';
 export type LeftView = 'sessions' | 'explorer' | 'changes';
@@ -108,7 +109,9 @@ export interface RetryNotice {
 
 export interface AssistantTurnData {
   id: string;
+  turnIndex?: number;
   promptForRetry?: string;
+  attachmentsForRetry?: Attachment[];
   reasoning: string;
   content: string;
   toolGroups: ToolGroup[];

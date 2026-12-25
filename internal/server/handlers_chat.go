@@ -60,6 +60,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleChatQueue(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		SessionID   string              `json:"session_id,omitempty"`
 		Message     string              `json:"message"`
 		Attachments []agent2.Attachment `json:"attachments,omitempty"`
 		Mode        string              `json:"mode,omitempty"`
@@ -68,18 +69,19 @@ func (s *Server) handleChatQueue(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"error": err.Error()})
 		return
 	}
-	if strings.TrimSpace(req.Message) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"error": "消息不能为空"})
+	if strings.TrimSpace(req.Message) == "" && len(req.Attachments) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"error": "消息和附件不能同时为空"})
 		return
 	}
+	target := s.getActiveRunner(req.SessionID)
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	var item agent2.QueuedInput
 	var steered bool
 	switch mode {
 	case "", string(agent2.InputModeSteer):
-		item, steered = s.agent.Steer(req.Message, req.Attachments)
+		item, steered = target.Steer(req.Message, req.Attachments)
 	case string(agent2.InputModeInject), string(agent2.InputModeFollowUp):
-		item, _ = s.agent.Enqueue(agent2.EnqueueRequest{
+		item, _ = target.Enqueue(agent2.EnqueueRequest{
 			Message:     req.Message,
 			Attachments: req.Attachments,
 			Mode:        agent2.InputMode(mode),
@@ -89,7 +91,7 @@ func (s *Server) handleChatQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"queued":  s.agent.QueuedCount(),
+		"queued":  target.QueuedCount(),
 		"id":      item.ID,
 		"mode":    item.Mode,
 		"steered": steered,
@@ -97,12 +99,14 @@ func (s *Server) handleChatQueue(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleChatQueueClear(w http.ResponseWriter, r *http.Request) {
-	s.agent.ClearQueuedInputs()
+	target := s.getActiveRunner(r.URL.Query().Get("session_id"))
+	target.ClearQueuedInputs()
 	writeJSON(w, http.StatusOK, map[string]interface{}{"queued": 0})
 }
 
 func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		SessionID    string              `json:"session_id,omitempty"`
 		Message      string              `json:"message"`
 		Attachments  []agent2.Attachment `json:"attachments,omitempty"`
 		UseKnowledge bool                `json:"use_knowledge,omitempty"`
@@ -112,8 +116,8 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Message = strings.TrimSpace(req.Message)
-	if req.Message == "" {
-		http.Error(w, "消息不能为空", http.StatusBadRequest)
+	if req.Message == "" && len(req.Attachments) == 0 {
+		http.Error(w, "消息和附件不能同时为空", http.StatusBadRequest)
 		return
 	}
 	if s.agent.ApiKey == "" || s.agent.BaseUrl == "" || s.agent.Model == "" {
@@ -142,8 +146,23 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
-	streamID := s.bindActiveStream(r.Context(), sendEvent)
-	unsub := s.agent.Subscribe(func(ev agent2.Event) {
+	sid := strings.TrimSpace(req.SessionID)
+	if sid == "" {
+		sid = s.agent.CurrentSessionID()
+	}
+	runner, releaseRunner, rErr := s.acquireSessionRunner(sid, r.Context(), sendEvent)
+	if rErr != nil {
+		sendEvent("error", map[string]string{"error": "初始化会话执行器失败: " + rErr.Error()})
+		sendEvent("done", map[string]bool{"ok": false})
+		return
+	}
+	defer releaseRunner()
+
+	var streamID uint64
+	if runner == s.agent {
+		streamID = s.bindActiveStream(r.Context(), sendEvent)
+	}
+	unsub := runner.Subscribe(func(ev agent2.Event) {
 		switch ev.Type {
 		case agent2.EventTool:
 			td, ok := ev.Data.(agent2.ToolEventData)
@@ -201,29 +220,31 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	})
 	defer func() {
 		unsub()
-		s.unbindActiveStream(streamID)
-		s.agent.ClearQueuedInputs()
+		if streamID != 0 {
+			s.unbindActiveStream(streamID)
+		}
+		runner.ClearQueuedInputs()
 	}()
 
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 
 	if req.UseKnowledge {
-		hits := s.agent.RetrieveAndInject(ctx, req.Message)
+		hits := runner.RetrieveAndInject(ctx, req.Message)
 		sendEvent("knowledge", map[string]interface{}{"hits": hits})
 	}
 
-	_, err := s.agent.RunStreamWithAttachments(ctx, req.Message, req.Attachments, func(chunk string) {
+	_, err := runner.RunStreamWithAttachments(ctx, req.Message, req.Attachments, func(chunk string) {
 		sendEvent("chunk", map[string]string{"text": chunk})
 	})
 	if err != nil {
 		slog.Error("对话流式执行失败", "err", err)
 		sendEvent("error", map[string]string{"error": sanitizeClientError(err)})
 	}
-	sendEvent("metrics", s.agent.GetMetrics())
+	sendEvent("metrics", runner.GetMetrics())
 	sendEvent("context", map[string]int{
-		"tokens":     s.agent.EstimateContextTokens(),
-		"max_tokens": s.agent.MaxContextTokens,
+		"tokens":     runner.EstimateContextTokens(),
+		"max_tokens": runner.MaxContextTokens,
 	})
 	sendEvent("done", map[string]bool{"ok": err == nil})
 }

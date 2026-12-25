@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "start": "npm run build && cd .. && go run ./cmd/flintway-web"
   },
   "dependencies": {
     "@flint-way/utils": "file:../../utils",

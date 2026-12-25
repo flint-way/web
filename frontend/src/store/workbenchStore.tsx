@@ -23,6 +23,8 @@ export interface ChatBridgeCallbacks {
   setEntries: React.Dispatch<React.SetStateAction<ChatEntry[]>>;
   clearLiveSteps: () => void;
   isBusy: () => boolean;
+  stopStreaming: () => void;
+  getEntryCount: () => number;
   loadMessages: (id: string) => Promise<void>;
 }
 
@@ -117,6 +119,8 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
 
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState('');
+  const currentSessionIdRef = useRef('');
+  currentSessionIdRef.current = currentSessionId;
   const [sessionTabs, setSessionTabs] = useState<string[]>(() => readStoredJSON('flintway_tabs', []));
 
   const [currentModel, setCurrentModel] = useState('');
@@ -354,7 +358,10 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       const data = await api.listSessions();
       const list = data.sessions || [];
       setSessions(list);
-      const cur = data.current || (list[0]?.id ?? '');
+      const existing = currentSessionIdRef.current;
+      const keepCurrent = Boolean(existing && list.some((s) => s.id === existing));
+      const cur = keepCurrent ? existing : (data.current || (list[0]?.id ?? ''));
+      currentSessionIdRef.current = cur;
       setCurrentSessionId(cur);
       if (cur) {
         setSessionTabs((prev) => {
@@ -369,10 +376,11 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const switchSession = useCallback(async (id: string) => {
-    if (!id || chatBridgeRef.current?.isBusy()) return;
-    try {
-      await api.switchSession(id);
+  const switchSession = useCallback(
+    async (id: string) => {
+      if (!id || id === currentSessionIdRef.current) return;
+      // 立即同步更新 ref 与当前会话，避免未渲染前的竞态，且绝不中断任何后台流式回复
+      currentSessionIdRef.current = id;
       setCurrentSessionId(id);
       setSessionTabs((prev) => {
         const next = [id, ...prev.filter((x) => x !== id)].slice(0, 5);
@@ -380,21 +388,29 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
       chatBridgeRef.current?.clearLiveSteps();
-      await chatBridgeRef.current?.loadMessages(id);
-    } catch (e) {
-      toast.error('切换会话失败: ' + (e as Error).message);
-    }
-  }, []);
+      try {
+        await api.switchSession(id);
+        await chatBridgeRef.current?.loadMessages(id);
+      } catch (e) {
+        toast.error('切换会话失败: ' + (e as Error).message);
+      }
+    },
+    []
+  );
 
   const createSession = useCallback(
     async (title: string) => {
+      if (!title && currentSessionIdRef.current && chatBridgeRef.current?.getEntryCount() === 0 && !chatBridgeRef.current?.isBusy()) {
+        return;
+      }
       try {
         const res = await api.createSession(title || '新会话');
-        await loadSessions();
+        // 同步写入 ref，防止紧接着的 loadSessions() 读到旧会话 ID 把新会话覆盖回去
+        currentSessionIdRef.current = res.id;
         setCurrentSessionId(res.id);
         chatBridgeRef.current?.setEntries([]);
         chatBridgeRef.current?.clearLiveSteps();
-        toast.success('已创建新会话');
+        await loadSessions();
       } catch (e) {
         toast.error('创建会话失败: ' + (e as Error).message);
       }
@@ -430,6 +446,9 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
 
   const deleteSession = useCallback(
     async (id: string) => {
+      if (id === currentSessionId && chatBridgeRef.current?.isBusy()) {
+        chatBridgeRef.current.stopStreaming();
+      }
       try {
         await api.deleteSession(id);
         const remaining = sessions.filter((s) => s.id !== id);

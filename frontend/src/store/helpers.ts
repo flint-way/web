@@ -55,6 +55,9 @@ export function describeDryRunPhase(ev: DryRunEventData): string {
 export function mapHistoryMessages(msgs: ViewMessage[]): ChatEntry[] {
   const out: ChatEntry[] = [];
   let userTurnCount = 0;
+  let lastUserTurnIndex = -1;
+  let lastUserPrompt = '';
+  let lastUserAttachments: ViewMessage['attachments'] = [];
   let pendingTurn: AssistantTurnData | null = null;
 
   const flushPending = () => {
@@ -68,20 +71,26 @@ export function mapHistoryMessages(msgs: ViewMessage[]): ChatEntry[] {
     const m = msgs[i];
     if (m.role === 'user') {
       flushPending();
+      lastUserTurnIndex = userTurnCount;
       userTurnCount += 1;
+      lastUserPrompt = m.content || '';
+      lastUserAttachments = m.attachments || [];
       out.push({
         kind: 'user',
         data: {
           id: `hist_u_${i}`,
-          content: m.content || '',
-          attachments: m.attachments || [],
-          turnIndex: userTurnCount,
+          content: lastUserPrompt,
+          attachments: lastUserAttachments,
+          turnIndex: lastUserTurnIndex,
         },
       });
     } else if (m.role === 'assistant') {
       if (!pendingTurn) {
         pendingTurn = {
           id: `hist_a_${i}`,
+          turnIndex: lastUserTurnIndex >= 0 ? lastUserTurnIndex : undefined,
+          promptForRetry: lastUserPrompt,
+          attachmentsForRetry: lastUserAttachments,
           reasoning: '',
           content: '',
           toolGroups: [],

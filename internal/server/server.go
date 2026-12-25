@@ -95,6 +95,11 @@ type Server struct {
 	activeStreamCtx  context.Context
 	streamSeq        atomic.Uint64
 
+	// 多会话并发执行池：每个会话流式请求拥有独立 Agent 实例与事件通道，互不阻塞。
+	agentFactory func() (*agent2.Agent, error)
+	activeRunMu  sync.Mutex
+	activeRuns   map[string]*agent2.Agent
+
 	// 会话扩展元数据（归档标记 + 占位标题自动生成）：桥接层维护，不改变核心会话文件格式。
 	sessMu         sync.Mutex
 	sessArchived   map[string]bool
@@ -128,6 +133,7 @@ func New(ag *agent2.Agent, mode string) *Server {
 		planApprovals: make(map[string]chan planDecision),
 		askUsers:      make(map[string]chan agent2.AskUserResponse),
 		sessArchived:  make(map[string]bool),
+		activeRuns:    make(map[string]*agent2.Agent),
 	}
 	if ag != nil {
 		ag.SetInteractionHandler(s.newInteractionHandler())
@@ -154,6 +160,139 @@ func New(ag *agent2.Agent, mode string) *Server {
 	}
 	s.loadKnowledgeBase()
 	return s
+}
+
+// SetAgentFactory 注入按会话创建独立 Agent 实例的工厂函数，启用多会话真正并发对话。
+func (s *Server) SetAgentFactory(fn func() (*agent2.Agent, error)) {
+	s.agentFactory = fn
+}
+
+// isSessionRunning 返回指定会话是否正在后台流式执行中。
+func (s *Server) isSessionRunning(sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return false
+	}
+	s.activeRunMu.Lock()
+	_, ok := s.activeRuns[sid]
+	s.activeRunMu.Unlock()
+	return ok
+}
+
+// getActiveRunner 返回指定会话当前正在运行的独立 Agent；若无则回退主 Agent。
+func (s *Server) getActiveRunner(sessionID string) *agent2.Agent {
+	sid := strings.TrimSpace(sessionID)
+	if sid != "" {
+		s.activeRunMu.Lock()
+		runner := s.activeRuns[sid]
+		s.activeRunMu.Unlock()
+		if runner != nil {
+			return runner
+		}
+	}
+	return s.agent
+}
+
+// newStreamInteractionHandler 为单条独立 SSE 流构造专属交互回调，避免并发会话互相抢占 ask_user 事件。
+func (s *Server) newStreamInteractionHandler(reqCtx context.Context, send func(eventName string, payload interface{})) agent2.InteractionHandler {
+	return agent2.InteractionFuncs{
+		OnAskUser: func(askCtx context.Context, askReq agent2.AskUserRequest) (agent2.AskUserResponse, error) {
+			aid := fmt.Sprintf("ask_%d", s.confirmID.Add(1))
+			ch := make(chan agent2.AskUserResponse, 1)
+			s.confirmMu.Lock()
+			s.askUsers[aid] = ch
+			s.confirmMu.Unlock()
+
+			if send != nil {
+				send("ask_user", map[string]interface{}{
+					"ask_id":    aid,
+					"questions": askReq.Questions,
+				})
+			}
+			cleanup := func() {
+				s.confirmMu.Lock()
+				delete(s.askUsers, aid)
+				s.confirmMu.Unlock()
+			}
+			var reqDone <-chan struct{}
+			if reqCtx != nil {
+				reqDone = reqCtx.Done()
+			}
+			select {
+			case resp := <-ch:
+				return resp, nil
+			case <-askCtx.Done():
+				cleanup()
+				return agent2.AskUserResponse{}, askCtx.Err()
+			case <-reqDone:
+				cleanup()
+				return agent2.AskUserResponse{}, reqCtx.Err()
+			case <-time.After(10 * time.Minute):
+				cleanup()
+				return agent2.AskUserResponse{}, fmt.Errorf("等待用户回答超时")
+			}
+		},
+	}
+}
+
+// acquireSessionRunner 为单次聊天流获取独立会话执行器，支持多会话同时流式输出互不干扰。
+func (s *Server) acquireSessionRunner(
+	sessionID string,
+	reqCtx context.Context,
+	send func(eventName string, payload interface{}),
+) (*agent2.Agent, func(), error) {
+	if s.agentFactory == nil {
+		return s.agent, func() {}, nil
+	}
+	runner, err := s.agentFactory()
+	if err != nil {
+		return nil, func() {}, err
+	}
+	// 同步主 Agent 的实时模型、密钥、系统提示词与全局 RAG 知识库
+	runner.BaseUrl = s.agent.BaseUrl
+	runner.ApiKey = s.agent.ApiKey
+	runner.Model = s.agent.Model
+	runner.MaxContextTokens = s.agent.MaxContextTokens
+	if sp := s.agent.SystemPrompt; sp != "" {
+		_ = runner.SetSystemPrompt(sp)
+	}
+	if s.agent.RAGStore != nil {
+		runner.RAGStore = s.agent.RAGStore
+	}
+	// 共享主 Agent 的并发安全 MemoryStore，确保多会话并发落盘后切换回来看得到最新回复
+	if s.agent.EnableMemory && s.agent.MemoryStore != nil {
+		runner.MemoryStore = s.agent.MemoryStore
+		runner.EnableMemory = true
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid != "" {
+		if err := runner.SwitchSession(sid); err != nil {
+			_ = runner.Close()
+			return nil, func() {}, err
+		}
+	}
+	runner.SetInteractionHandler(s.newStreamInteractionHandler(reqCtx, send))
+
+	if sid != "" {
+		s.activeRunMu.Lock()
+		s.activeRuns[sid] = runner
+		s.activeRunMu.Unlock()
+	}
+	release := func() {
+		if sid != "" {
+			s.activeRunMu.Lock()
+			if s.activeRuns[sid] == runner {
+				delete(s.activeRuns, sid)
+			}
+			s.activeRunMu.Unlock()
+		}
+		_ = runner.Close()
+		// 若主 Agent 正停留在同一会话，重载最新已落盘消息供后续回退/估算使用
+		if sid != "" && s.agent != nil && s.agent.CurrentSessionID() == sid {
+			_ = s.agent.SwitchSession(sid)
+		}
+	}
+	return runner, release, nil
 }
 
 // Close 释放服务持有的后台订阅（常驻事件转发到 /api/native/events）。
@@ -329,7 +468,7 @@ func (s *Server) newInteractionHandler() agent2.InteractionHandler {
 			case <-reqDone:
 				cleanup()
 				return agent2.AskUserResponse{}, reqCtx.Err()
-			case <-time.After(3 * time.Minute):
+			case <-time.After(10 * time.Minute):
 				cleanup()
 				return agent2.AskUserResponse{}, fmt.Errorf("等待用户回答超时")
 			}

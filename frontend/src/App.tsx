@@ -3,7 +3,6 @@ import { Toaster } from 'sonner';
 import { extractArtifactsFromContent } from '@flint-way/utils';
 import { FlintwayProvider, useFlintway } from '@/store/useFlintwayStore';
 import { Titlebar } from '@/components/Titlebar';
-import { ActivityRail } from '@/components/ActivityRail';
 import { LeftSidebar } from '@/components/LeftSidebar';
 import { ChatPane } from '@/components/ChatPane';
 import { ComposerDock } from '@/components/ComposerDock';
@@ -13,17 +12,16 @@ import {
   CommandPalette,
   DeleteSessionModal,
   DragDropOverlay,
-  NewSessionModal,
 } from '@/components/Modals';
 
-const VISUAL_KINDS = new Set(['html', 'svg', 'mermaid', 'table']);
+const VISUAL_KINDS = new Set(['html', 'svg', 'mermaid']);
 
 function WorkspaceShell() {
-  const { theme, activeView, entries, currentSessionId, openWorkbenchTab } = useFlintway();
+  const { theme, entries, currentSessionId, openWorkbenchTab } = useFlintway();
   const seenVisualIdsRef = useRef<Set<string>>(new Set());
   const lastSessionRef = useRef<string>('');
 
-  // 仅在桌面端且当前会话新产出可视化 Artifact（HTML/SVG/Mermaid/表格）时自动展开右侧预览窗
+  // 仅在桌面端且当前会话新产出可视化 Artifact（HTML/SVG/Mermaid）时自动展开右侧预览窗，避免普通表格抢占屏幕
   useEffect(() => {
     const visualIds: string[] = [];
     for (const entry of entries) {
@@ -56,25 +54,22 @@ function WorkspaceShell() {
     }
   }, [entries, currentSessionId, openWorkbenchTab]);
 
+  const hasMessages = entries.some((e) => e.kind === 'user' || e.kind === 'assistant');
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-base)] text-[var(--text-primary)]">
       <Titlebar />
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <ActivityRail />
-        {activeView === 'chat' && <LeftSidebar />}
-        {activeView === 'chat' ? (
-          <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            <ChatPane />
-            <ComposerDock />
-          </main>
-        ) : (
-          <MainViewHost />
-        )}
+        <LeftSidebar />
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <ChatPane />
+          {hasMessages && <ComposerDock />}
+        </main>
         <RightWorkbench />
       </div>
 
+      <MainViewHost />
       <CommandPalette />
-      <NewSessionModal />
       <DeleteSessionModal />
       <DragDropOverlay />
       <Toaster theme={theme} position="bottom-right" richColors closeButton />

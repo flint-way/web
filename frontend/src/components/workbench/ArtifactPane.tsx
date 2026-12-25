@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Check,
   Code2,
   Copy,
   Download,
@@ -46,8 +47,8 @@ function matchFilter(kind: ArtifactKind, group: FilterGroup): boolean {
 
 function buildMermaidSrcDoc(code: string, dark: boolean): string {
   const safeCode = JSON.stringify(code);
-  const bg = dark ? '#0b0e14' : '#ffffff';
-  const fg = dark ? '#e5e7eb' : '#1f2937';
+  const bg = dark ? '#111110' : '#faf9f6';
+  const fg = dark ? '#f6f5f0' : '#1c1917';
   const theme = dark ? 'dark' : 'default';
   return `<!doctype html>
 <html>
@@ -78,7 +79,7 @@ function buildMermaidSrcDoc(code: string, dark: boolean): string {
 }
 
 export function ArtifactPane() {
-  const { entries, theme } = useFlintway();
+  const { entries, theme, requestedArtifactMatch } = useFlintway();
 
   const artifacts = useMemo(() => {
     const list: ExtractedArtifact[] = [];
@@ -93,6 +94,7 @@ export function ArtifactPane() {
   const [selectedId, setSelectedId] = useState<string>('');
   const [viewMode, setViewMode] = useState<'preview' | 'code'>('preview');
   const [fullscreen, setFullscreen] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const filteredArtifacts = useMemo(
     () => artifacts.filter((a) => matchFilter(a.kind, filter)),
@@ -127,6 +129,22 @@ export function ArtifactPane() {
     }
   }, [filteredArtifacts, artifacts.length, filter, selectedId]);
 
+  // 响应聊天区代码块顶栏「预览」点击，精准定位对应 Artifact 并切换为预览态
+  useEffect(() => {
+    if (!requestedArtifactMatch || artifacts.length === 0) return;
+    const needle = requestedArtifactMatch.content.trim();
+    const matched =
+      [...artifacts].reverse().find((a) => a.content.trim() === needle) ||
+      [...artifacts].reverse().find((a) => a.previewable);
+    if (matched) {
+      if (filter !== 'all' && !matchFilter(matched.kind, filter)) {
+        setFilter('all');
+      }
+      setSelectedId(matched.id);
+      setViewMode(matched.previewable ? 'preview' : 'code');
+    }
+  }, [requestedArtifactMatch, artifacts, filter]);
+
   useEffect(() => {
     if (!fullscreen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -143,10 +161,12 @@ export function ArtifactPane() {
   if (!current) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2.5 py-12 text-center">
-        <Sparkles className="h-8 w-8 text-[var(--text-muted)] opacity-50" />
-        <div className="text-xs font-medium text-[var(--text-secondary)]">暂无 Artifact 预览内容</div>
-        <div className="max-w-[260px] text-[11px] leading-relaxed text-[var(--text-muted)]">
-          助手回复中的网页（HTML/SVG）、Mermaid 图表、结构化表格与代码块将自动汇总于此；出现可视化内容时桌面端自动展开。
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+          <Sparkles className="h-5 w-5" />
+        </div>
+        <div className="text-xs font-medium text-[var(--text-primary)]">暂无 Artifact 预览内容</div>
+        <div className="max-w-[250px] text-[11px] leading-relaxed text-[var(--text-muted)]">
+          回复中的 HTML / SVG 网页、Mermaid 图表、结构化表格与代码块将自动汇总于此。
         </div>
       </div>
     );
@@ -161,6 +181,8 @@ export function ArtifactPane() {
     const text = current.kind === 'table' ? parseMarkdownTableToCSV(current.content) : current.content;
     const ok = await copyTextToClipboard(text);
     if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
       toast.success(current.kind === 'table' ? '已复制表格 CSV' : '已复制 Artifact 内容');
     } else {
       toast.error('复制失败，请检查浏览器剪贴板权限');
@@ -201,7 +223,7 @@ export function ArtifactPane() {
 
   const htmlSrcDoc =
     current.kind === 'svg'
-      ? `<!doctype html><html><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:${theme === 'dark' ? '#0b0e14' : '#ffffff'};">${current.content}</body></html>`
+      ? `<!doctype html><html><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:${theme === 'dark' ? '#111110' : '#faf9f6'};">${current.content}</body></html>`
       : current.kind === 'mermaid'
       ? buildMermaidSrcDoc(current.content, theme === 'dark')
       : current.content;
@@ -209,13 +231,13 @@ export function ArtifactPane() {
   const renderBody = (isFull: boolean) => (
     <div
       className={cn(
-        'flex-1 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-base)]',
+        'flex-1 overflow-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)]',
         isFull ? 'min-h-0' : 'min-h-[320px]'
       )}
     >
       {viewMode === 'preview' && current.previewable ? (
         current.kind === 'markdown' || current.kind === 'table' ? (
-          <div className="p-3.5 text-sm">
+          <div className="p-4 text-sm">
             <MarkdownRenderer content={current.content} />
           </div>
         ) : (
@@ -224,12 +246,19 @@ export function ArtifactPane() {
             // 严格仅允许 allow-scripts，不包含 allow-same-origin，隔离主站 Cookie 与 API 权限
             sandbox="allow-scripts"
             srcDoc={htmlSrcDoc}
-            className={cn('h-full w-full border-0 bg-white', isFull ? 'min-h-[75vh]' : 'min-h-[420px]')}
+            className={cn(
+              'h-full w-full border-0',
+              current.kind === 'html' ? 'bg-white' : 'bg-[var(--bg-base)]',
+              isFull ? 'min-h-[75vh]' : 'min-h-[420px]'
+            )}
           />
         )
       ) : (
         <div className="p-3 text-xs">
-          <MarkdownRenderer content={`\`\`\`${current.lang || 'text'}\n${current.content}\n\`\`\``} />
+          <MarkdownRenderer
+            disableCollapse
+            content={`\`\`\`${current.lang || 'text'}\n${current.content}\n\`\`\``}
+          />
         </div>
       )}
     </div>
@@ -272,7 +301,7 @@ export function ArtifactPane() {
               const found = filteredArtifacts.find((a) => a.id === e.target.value);
               if (found) handleSelect(found);
             }}
-            className="min-w-0 flex-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-base)] px-2 py-1 text-[11px] text-[var(--text-primary)] outline-none"
+            className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-base)] px-2 py-1 text-[11px] text-[var(--text-primary)] outline-none transition-colors focus:border-[var(--accent)]"
           >
             {[...filteredArtifacts].reverse().map((art) => (
               <option key={art.id} value={art.id}>
@@ -318,9 +347,9 @@ export function ArtifactPane() {
             type="button"
             onClick={() => void handleCopy()}
             title={current.kind === 'table' ? '复制表格 CSV' : '复制内容'}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-base)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-base)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
           >
-            <Copy className="h-3.5 w-3.5" />
+            {copied ? <Check className="h-3.5 w-3.5 text-[var(--success)]" /> : <Copy className="h-3.5 w-3.5" />}
           </button>
 
           <button
@@ -353,7 +382,7 @@ export function ArtifactPane() {
       </div>
 
       {fullscreen && (
-        <div className="fixed inset-0 z-50 flex flex-col gap-3 bg-[var(--bg-surface)]/95 p-4 backdrop-blur-sm">
+        <div className="fw-overlay-anim fixed inset-0 z-50 flex flex-col gap-3 bg-[var(--bg-base)]/95 p-4 backdrop-blur-sm">
           {toolbar(true)}
           {renderBody(true)}
         </div>

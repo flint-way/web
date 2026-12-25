@@ -39,8 +39,8 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 				_ = s.writeSessionFile(se)
 			}
 		}
-		// 过滤每次启动由核心新建的空占位会话（非当前会话、无对话内容）。
-		if se.ID != current && !hasConversation(se.Messages) && sessionPlaceholderTitle(se.Title) {
+		// 过滤每次启动由核心新建的空占位会话（非当前会话、非正在运行、无对话内容）。
+		if se.ID != current && !s.isSessionRunning(se.ID) && !hasConversation(se.Messages) && sessionPlaceholderTitle(se.Title) {
 			continue
 		}
 		list = append(list, sessionInfo{

@@ -198,7 +198,7 @@ export const api = {
       body: JSON.stringify({ id }),
     }),
   rollbackSession: (turnIndex: number) =>
-    apiJSON<{ ok: boolean; messages?: ViewMessage[] }>('/api/sessions/rollback', {
+    apiJSON<{ ok?: boolean; content?: string; messages?: ViewMessage[] }>('/api/sessions/rollback', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ turn_index: turnIndex }),
@@ -214,13 +214,24 @@ export const api = {
 
 
   // Chat & HITL
-  queueSteer: (message: string, attachments: Attachment[]) =>
+  queueSteer: (message: string, attachments: Attachment[], sessionId?: string) =>
     apiJSON<{ queued: number; steered?: boolean }>('/api/chat/queue', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, attachments, mode: 'steer' }),
+      body: JSON.stringify({
+        session_id: sessionId || undefined,
+        message,
+        attachments,
+        mode: 'steer',
+      }),
     }),
-  clearQueue: () => apiJSON('/api/chat/queue', { method: 'DELETE' }),
+  clearQueue: (sessionId?: string) =>
+    apiJSON(
+      sessionId
+        ? `/api/chat/queue?session_id=${encodeURIComponent(sessionId)}`
+        : '/api/chat/queue',
+      { method: 'DELETE' }
+    ),
   submitConfirm: (payload: {
     confirm_id: string;
     approved: boolean;
