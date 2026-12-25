@@ -9,6 +9,8 @@ import type {
   VerifyState,
   ExperienceItem,
   FSNode,
+  KnowledgeListResponse,
+  KnowledgeSearchHit,
   MetaResponse,
   MetricsData,
   ModelHealthItem,
@@ -59,6 +61,28 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ dir }),
+    }),
+  listKnowledge: () => apiJSON<KnowledgeListResponse>('/api/knowledge'),
+  uploadKnowledgeFiles: async (files: File[]): Promise<KnowledgeListResponse> => {
+    const form = new FormData();
+    files.forEach((f) => form.append('files', f));
+    return apiJSON<KnowledgeListResponse>('/api/knowledge/upload', { method: 'POST', body: form });
+  },
+  addKnowledgeText: (name: string, text: string) =>
+    apiJSON<KnowledgeListResponse>('/api/knowledge/text', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, text }),
+    }),
+  deleteKnowledgeDoc: (id: string) =>
+    apiJSON<KnowledgeListResponse & { ok: boolean }>(`/api/knowledge/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  searchKnowledge: (query: string, top_k = 5) =>
+    apiJSON<{ results: KnowledgeSearchHit[] }>('/api/knowledge/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, top_k }),
     }),
   getPrompt: () => apiJSON<{ prompt: string }>('/api/prompt'),
   setPrompt: (prompt: string) =>
@@ -121,15 +145,7 @@ export const api = {
       `/api/models/groups/${encodeURIComponent(id)}/fetch`,
       { method: 'POST' }
     ),
-  desktopExec: (command: string) =>
-    apiJSON<{ ok: boolean; stdout: string; stderr: string; exit_code: number; duration_ms: number }>(
-      '/api/desktop/exec',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command }),
-      }
-    ),
+
 
   // Permissions
   setPermissions: (body: {
@@ -187,6 +203,15 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ turn_index: turnIndex }),
     }),
+  exportSessionMarkdown: async (id: string): Promise<string> => {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/export`);
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(text || `HTTP ${res.status}`);
+    }
+    return res.text();
+  },
+
 
   // Chat & HITL
   queueSteer: (message: string, attachments: Attachment[]) =>
@@ -359,4 +384,15 @@ export const api = {
   getCacheStats: () => apiJSON<CacheStats>('/api/cache/stats'),
   clearCache: () => apiJSON<CacheStats>('/api/cache', { method: 'DELETE' }),
   getModelHealth: () => apiJSON<{ models: ModelHealthItem[] }>('/api/health/models'),
+
+  // Desktop exec compatibility (used by TerminalPane)
+  desktopExec: (command: string) =>
+    apiJSON<{ ok: boolean; stdout: string; stderr: string; exit_code: number; duration_ms: number }>(
+      '/api/desktop/exec',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command }),
+      }
+    ),
 };

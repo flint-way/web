@@ -2,20 +2,22 @@ package runtime
 
 import (
 	"context"
-	"fmt"
 	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	agent2 "github.com/flint-way/core/agent"
 	"github.com/flint-way/core/tool"
-	"github.com/flint-way/core/tool/builtin"
 
 	"github.com/charmbracelet/log"
 	"github.com/joho/godotenv"
 )
+
+const defaultWebSystemPrompt = `你是 Flintway Web 智能问答与知识助手。
+你的运行环境是「零破坏面」的浏览器问答与知识空间：
+- 你只能使用安全的只读与外部检索工具（联网搜索、网页正文阅读、本地 RAG 知识库检索、时间查询）以及用户主动上传的文档（PDF/Markdown/TXT）和图片。
+- 你无法也不应尝试修改本地文件、执行本地 Shell 命令或操作 Git 仓库。
+- 回答问题时保持准确、简洁、结构清晰；适合展示代码、图表（Mermaid）、Markdown 文档或结构化表格时，优先使用标准 Markdown 代码块或表格，以便右侧 Artifact 预览窗自动渲染。`
 
 type Options struct {
 	WorkDir          string
@@ -29,21 +31,9 @@ func DefaultOptions() Options {
 	return Options{
 		EnableMemory:     true,
 		EnableRAG:        false,
-		EnableMultiAgent: true,
-		EnableMCP:        true,
+		EnableMultiAgent: false,
+		EnableMCP:        false,
 	}
-}
-
-func parseEnvIntDefault(key string, def int) int {
-	v := strings.TrimSpace(os.Getenv(key))
-	if v == "" {
-		return def
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		return def
-	}
-	return n
 }
 
 func NewAgent(ctx context.Context, opts Options) (*agent2.Agent, error) {
@@ -51,12 +41,8 @@ func NewAgent(ctx context.Context, opts Options) (*agent2.Agent, error) {
 
 	ag := agent2.NewAgent()
 	ag.Profile = "web"
-	if v := parseEnvIntDefault("SUBAGENT_MAX_CONCURRENT", 4); v > 0 {
-		ag.SubAgentConcurrent = v
-	}
-	if v := parseEnvIntDefault("SUBAGENT_MAX_DEPTH", 2); v >= 0 {
-		ag.SubAgentMaxDepth = v
-	}
+	_ = ag.SetPermissionMode("readonly")
+
 	allowPrivateNet := strings.TrimSpace(os.Getenv("HTTP_ALLOW_PRIVATE_NETWORK")) == "1"
 	if err := ag.EnableModelStore(""); err != nil {
 		log.Warn("模型持久化配置加载失败，将仅使用环境变量模型配置", "err", err)
@@ -64,8 +50,8 @@ func NewAgent(ctx context.Context, opts Options) (*agent2.Agent, error) {
 	if opts.WorkDir != "" {
 		ag.WorkDir = opts.WorkDir
 	}
-	if os.Getenv("SYSTEM_PROMPT") == "" {
-		_ = ag.SetSystemPrompt(agent2.ComposeSystemPrompt(ag.WorkDir))
+	if strings.TrimSpace(os.Getenv("SYSTEM_PROMPT")) == "" {
+		_ = ag.SetSystemPrompt(defaultWebSystemPrompt)
 	}
 
 	toolsCfg := LoadToolsConfig(ag.WorkDir, os.Getenv("TOOLS_CONFIG"))
@@ -74,118 +60,36 @@ func NewAgent(ctx context.Context, opts Options) (*agent2.Agent, error) {
 			log.Warn("记忆功能初始化失败，将以无记忆模式运行", "err", err)
 		}
 	}
+	// 默认初始化内存 RAGStore（无 Embedding Key 时自动降级为离线 TF-IDF），供全局持久知识库实时增量索引与检索。
+	if ag.RAGStore == nil {
+		embedder := agent2.NewOpenAIEmbeddingService(ag.BaseUrl, ag.ApiKey)
+		store := agent2.NewRAGStore(embedder)
+		if strings.TrimSpace(os.Getenv("RAG_FORCE_TFIDF")) == "1" {
+			store.UseTFIDF = true
+		}
+		ag.RAGStore = store
+	}
 	if opts.EnableRAG || strings.TrimSpace(os.Getenv("ENABLE_RAG")) == "1" {
 		go func() {
 			ragCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			if err := ag.EnableRAGSupport(ragCtx, ""); err != nil {
-				log.Warn("RAG 后台异步初始化失败，将以无知识库模式运行", "err", err)
+				log.Warn("RAG 后台异步初始化失败，将以无目录知识库模式运行", "err", err)
 			}
 		}()
 	}
-	if opts.EnableMCP {
-		if cmd := os.Getenv("MCP_COMMAND"); cmd != "" {
-			args := strings.Fields(os.Getenv("MCP_ARGS"))
-			if err := ag.EnableMCP(cmd, args...); err != nil {
-				log.Warn("MCP 接入失败，将以无 MCP 工具模式运行", "err", err)
-			}
-		}
-		if cfgs := agent2.LoadMCPConfigs(ag.WorkDir); len(cfgs) > 0 {
-			ag.EnableMCPServers(cfgs)
-		}
-	}
 
-	sandbox := builtin.NewFileSandbox(ag.WorkDir)
-	sandbox.Unrestricted = false
-	ag.UndoLastFileChange = sandbox.History.UndoLast
-	ag.FileHistoryMark = sandbox.History.Mark
-	ag.FileHistoryUndoTo = sandbox.History.UndoTo
-
-	ag.ReloadVerifier = func() bool {
-		cfg := agent2.LoadVerifyConfig(ag.WorkDir)
-		if cfg == nil {
-			ag.Verifier = nil
-			return false
-		}
-		ag.Verifier = &agent2.CommandVerifier{Config: *cfg}
-		return true
-	}
-	ag.ReloadVerifier()
-
-	runCmd := builtin.NewRunCommand(ag.WorkDir)
-	runCmd.AllowShell = false
-	runCmd.Unrestricted = false
-
-	gitInspect := &builtin.GitInspect{WorkDir: ag.WorkDir}
-
-	ag.ChangeWorkDir = func(dir string) (string, error) {
-		target := strings.TrimSpace(dir)
-		if target == "" {
-			return "", fmt.Errorf("目录不能为空")
-		}
-		if target == "~" || strings.HasPrefix(target, "~/") || strings.HasPrefix(target, `~\`) {
-			if home, err := os.UserHomeDir(); err == nil && home != "" {
-				if target == "~" {
-					target = home
-				} else {
-					target = filepath.Join(home, target[2:])
-				}
-			}
-		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(ag.WorkDir, target)
-		}
-		abs, err := filepath.Abs(target)
-		if err != nil {
-			return "", err
-		}
-		info, err := os.Stat(abs)
-		if err != nil || !info.IsDir() {
-			return "", fmt.Errorf("目标不是有效目录: %s", abs)
-		}
-		ag.WorkDir = abs
-		sandbox.WorkDir = abs
-		runCmd.WorkDir = abs
-		gitInspect.WorkDir = abs
-		if os.Getenv("SYSTEM_PROMPT") == "" {
-			_ = ag.SetSystemPrompt(agent2.ComposeSystemPrompt(abs))
-		}
-		ag.EnableExperiences("", abs)
-		ag.EnableSkills()
-		if ag.ReloadVerifier != nil {
-			ag.ReloadVerifier()
-		}
-		if ag.ToolCache != nil {
-			ag.ToolCache.InvalidateAll("chdir")
-		}
-		return abs, nil
-	}
-
-	standardTools := []tool.Tool{
-		&builtin.Time{},
-		&builtin.ListDir{FileSandbox: sandbox},
-		&builtin.ReadFile{FileSandbox: sandbox},
-		&builtin.WriteFile{FileSandbox: sandbox},
-		&builtin.EditFile{FileSandbox: sandbox},
-		&builtin.MultiEdit{FileSandbox: sandbox},
-		&builtin.MoveFile{FileSandbox: sandbox},
-		&builtin.CopyFile{FileSandbox: sandbox},
-		&builtin.DeleteFile{FileSandbox: sandbox},
-		&builtin.Mkdir{FileSandbox: sandbox},
-		&builtin.FileInfo{FileSandbox: sandbox},
-		&builtin.GrepSearch{FileSandbox: sandbox},
-		&builtin.FindFiles{FileSandbox: sandbox},
-		gitInspect,
+	// 零破坏面问答工具集：仅装配只读与外部检索能力，彻底移除本地写文件、Shell 与 Git 工具。
+	safeWebTools := []tool.Tool{
+		&WebTimeTool{},
+		&WebSearchTool{},
+		&WebFetchTool{AllowPrivateNetwork: allowPrivateNet},
+		&WebKnowledgeSearchTool{Agent: ag},
 		agent2.NewUpdateStepsTool(ag),
 		agent2.NewTodoWriteTool(ag),
-		agent2.NewExitPlanModeTool(ag),
 		agent2.NewAskUserTool(ag),
-		&builtin.HttpClient{AllowPrivateNetwork: allowPrivateNet},
-		&builtin.HttpRequest{AllowPrivateNetwork: allowPrivateNet},
-		&builtin.Search{},
-		runCmd,
 	}
-	for _, t := range standardTools {
+	for _, t := range safeWebTools {
 		if toolsCfg.IsDisabled(t.Definition().Name) {
 			continue
 		}
@@ -194,9 +98,7 @@ func NewAgent(ctx context.Context, opts Options) (*agent2.Agent, error) {
 	if toolsCfg.Risky != nil {
 		ag.SetRiskyTools(*toolsCfg.Risky)
 	}
-	if opts.EnableMultiAgent {
-		_ = ag.EnableMultiAgent()
-	}
+
 	ag.EnableSkills()
 	ag.EnableExperiences("", ag.WorkDir)
 	ag.EnableModelFailover(60 * time.Second)

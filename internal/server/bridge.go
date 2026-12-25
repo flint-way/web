@@ -1,14 +1,11 @@
 package server
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -77,9 +74,7 @@ func (s *Server) WithHost(h Host) http.Handler {
 		case "/api/native/events":
 			s.serveNativeEvents(w, r)
 			return
-		case "/api/desktop/exec":
-			s.serveDesktopExec(w, r)
-			return
+
 		case "/api/workspace/browse":
 			s.serveWorkspaceBrowse(w, r)
 			return
@@ -594,63 +589,4 @@ func (s *Server) serveNativeEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) serveDesktopExec(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeNativeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "POST required"})
-		return
-	}
-	if s.mode != "desktop" {
-		writeNativeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "内嵌终端仅在桌面端可用"})
-		return
-	}
-	var req struct {
-		Command string `json:"command"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeNativeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "JSON 解析失败"})
-		return
-	}
-	cmdText := strings.TrimSpace(req.Command)
-	if cmdText == "" {
-		writeNativeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "命令不能为空"})
-		return
-	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
-	defer cancel()
-
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-Command", cmdText)
-	} else {
-		cmd = exec.CommandContext(ctx, "sh", "-c", cmdText)
-	}
-	if wd := s.currentWorkDir(); wd != "" {
-		cmd.Dir = wd
-	}
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	start := time.Now()
-	err := cmd.Run()
-	durMs := time.Since(start).Milliseconds()
-
-	exitCode := 0
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			exitCode = exitErr.ExitCode()
-		} else {
-			exitCode = -1
-		}
-	}
-
-	writeNativeJSON(w, http.StatusOK, map[string]any{
-		"ok":          err == nil,
-		"stdout":      stdout.String(),
-		"stderr":      stderr.String(),
-		"exit_code":   exitCode,
-		"duration_ms": durMs,
-	})
-}

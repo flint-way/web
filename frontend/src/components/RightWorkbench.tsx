@@ -1,44 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import {
-  Code2,
-  GitCompareArrows,
-  History,
-  Sparkles,
-  Terminal as TerminalIcon,
-  X,
-} from 'lucide-react';
-import { useUIStore, useWorkbenchStore } from '@/store/useFlintwayStore';
-import { cn } from '@/lib/utils';
-import type { WorkbenchTab } from '@/lib/types';
-import { PreviewPane } from '@/components/workbench/PreviewPane';
+import { useEffect, useState } from 'react';
+import { BookOpen, Sparkles, X } from 'lucide-react';
+import { useUIStore } from '@/store/useFlintwayStore';
 import { ArtifactPane } from '@/components/workbench/ArtifactPane';
-import { TimeTravelPane } from '@/components/workbench/TimeTravelPane';
-import { ReplayPane } from '@/components/workbench/ReplayPane';
-import { TerminalPane } from '@/components/workbench/TerminalPane';
-
-const TABS: Array<{
-  id: WorkbenchTab;
-  label: string;
-  icon: React.ReactNode;
-  desktopOnly?: boolean;
-  requiresTerminal?: boolean;
-}> = [
-  { id: 'preview', label: '代码 / Diff', icon: <Code2 className="h-3.5 w-3.5" />, desktopOnly: true },
-  { id: 'artifact', label: 'Artifact 画布', icon: <Sparkles className="h-3.5 w-3.5" /> },
-  { id: 'timetravel', label: '时间旅行 & 预演', icon: <History className="h-3.5 w-3.5" /> },
-  { id: 'replay', label: '轨迹回放', icon: <GitCompareArrows className="h-3.5 w-3.5" /> },
-  {
-    id: 'terminal',
-    label: '终端',
-    icon: <TerminalIcon className="h-3.5 w-3.5" />,
-    desktopOnly: true,
-    requiresTerminal: true,
-  },
-];
+import { KnowledgePane } from '@/components/workbench/KnowledgePane';
 
 export function RightWorkbench() {
-  const { activeView, rightOpen, setRightOpen, workbenchTab, openWorkbenchTab } = useUIStore();
-  const { caps, platformMode } = useWorkbenchStore();
+  const { activeView, rightOpen, setRightOpen, workbenchTab, setWorkbenchTab } = useUIStore();
   const [width, setWidth] = useState(440);
   const [dragging, setDragging] = useState(false);
 
@@ -59,66 +26,69 @@ export function RightWorkbench() {
 
   if (activeView !== 'chat' || !rightOpen) return null;
 
-  const isDesktop = platformMode === 'desktop';
-  const visibleTabs = TABS.filter(
-    (tab) => (!tab.desktopOnly || isDesktop) && (!tab.requiresTerminal || caps.desktopShell)
-  );
-  const currentTab = visibleTabs.some((t) => t.id === workbenchTab)
-    ? workbenchTab
-    : visibleTabs[0]?.id || 'artifact';
+  const isKnowledge = workbenchTab === 'knowledge';
 
   return (
-    <aside
-      style={{ width: `${width}px` }}
-      className="relative flex h-full shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-    >
-      {/* Resize Handle */}
+    <>
+      {/* Mobile Backdrop */}
       <div
-        onMouseDown={() => setDragging(true)}
-        className="absolute left-0 top-0 bottom-0 z-10 w-1 cursor-col-resize hover:bg-[var(--accent)]/60"
+        onClick={() => setRightOpen(false)}
+        className="fixed inset-0 z-30 bg-black/50 backdrop-blur-[1px] md:hidden"
       />
 
-      {/* Tabs Header */}
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-2 gap-1">
-        <div className="flex flex-1 items-center gap-0.5 overflow-x-auto no-scrollbar">
-          {visibleTabs.map((tab) => {
-            const active = currentTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => openWorkbenchTab(tab.id)}
-                className={cn(
-                  'inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer',
-                  active
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-hover)]'
-                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                )}
-              >
-                {tab.icon}
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-        <button
-          type="button"
-          onClick={() => setRightOpen(false)}
-          title="收起工作台"
-          className="shrink-0 rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
+      <aside
+        style={{ width: `${width}px` }}
+        className="fixed inset-y-0 right-0 z-40 flex h-full max-w-[92vw] shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl md:static md:z-auto md:max-w-none md:shadow-none"
+      >
+        {/* Resize Handle (Desktop) */}
+        <div
+          onMouseDown={() => setDragging(true)}
+          className="absolute left-0 top-0 bottom-0 z-10 hidden w-1 cursor-col-resize hover:bg-[var(--accent)]/60 md:block"
+        />
 
-      {/* Body */}
-      <div className="flex-1 overflow-y-auto p-3">
-        {currentTab === 'preview' && <PreviewPane />}
-        {currentTab === 'artifact' && <ArtifactPane />}
-        {currentTab === 'timetravel' && <TimeTravelPane />}
-        {currentTab === 'replay' && <ReplayPane />}
-        {currentTab === 'terminal' && <TerminalPane />}
-      </div>
-    </aside>
+        {/* Header Tabs */}
+        <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-2.5">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setWorkbenchTab('artifact')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                !isKnowledge
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-hover)]'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Artifact</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkbenchTab('knowledge')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                isKnowledge
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-hover)]'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>知识库</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRightOpen(false)}
+            title="收起右侧面板"
+            className="shrink-0 rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-3">
+          {isKnowledge ? <KnowledgePane /> : <ArtifactPane />}
+        </div>
+      </aside>
+    </>
   );
 }

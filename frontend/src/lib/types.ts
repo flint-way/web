@@ -14,6 +14,7 @@ export type ActiveView =
 export type WorkbenchTab =
   | 'preview'
   | 'artifact'
+  | 'knowledge'
   | 'timetravel'
   | 'replay'
   | 'tools'
@@ -27,10 +28,40 @@ export type WorkbenchTab =
   | 'settings';
 
 export interface Attachment {
-  url: string;
+  url?: string;
   name?: string;
   mime?: string;
   type?: string;
+  kind?: 'image' | 'document' | 'text' | 'binary';
+  text?: string;
+  size_bytes?: number;
+}
+
+export interface KnowledgeDocSummary {
+  id: string;
+  name: string;
+  mime: string;
+  size_bytes: number;
+  chars: number;
+  chunks: number;
+  created_at: string;
+  preview?: string;
+}
+
+export interface KnowledgeListResponse {
+  documents: KnowledgeDocSummary[];
+  total_docs: number;
+  total_chunks: number;
+  mode: 'embedding' | 'tfidf';
+  uploaded?: KnowledgeDocSummary[];
+  skipped?: string[];
+}
+
+export interface KnowledgeSearchHit {
+  source: string;
+  text: string;
+  score: number;
+  index: number;
 }
 
 export interface SessionItem {

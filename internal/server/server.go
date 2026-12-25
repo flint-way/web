@@ -3,7 +3,6 @@ package server
 import (
 	agent2 "github.com/flint-way/core/agent"
 	"github.com/flint-way/web/internal/ui"
-	"github.com/flint-way/core/tool/builtin"
 	"context"
 	"encoding/json"
 	"errors"
@@ -73,7 +72,9 @@ type Server struct {
 	agent         *agent2.Agent
 	mode          string
 	workDir       string
-	sandbox       *builtin.FileSandbox
+	kbMu          sync.RWMutex
+	kbFile        string // 仅测试注入：覆盖默认全局知识库 JSON 路径
+	kbDocs        []kbDocument
 	confirmMu     sync.Mutex
 	confirms      map[string]confirmEntry
 	confirmID     atomic.Uint64
@@ -123,7 +124,6 @@ func New(ag *agent2.Agent, mode string) *Server {
 		agent:         ag,
 		mode:          mode,
 		workDir:       wd,
-		sandbox:       builtin.NewFileSandbox(wd),
 		confirms:      make(map[string]confirmEntry),
 		planApprovals: make(map[string]chan planDecision),
 		askUsers:      make(map[string]chan agent2.AskUserResponse),
@@ -152,6 +152,7 @@ func New(ag *agent2.Agent, mode string) *Server {
 			s.EmitNativeRaw(RawNativeEvent{Type: string(ev.Type), Payload: marshalNative(ev.Data)})
 		})
 	}
+	s.loadKnowledgeBase()
 	return s
 }
 
@@ -169,16 +170,9 @@ func (s *Server) currentWorkDir() string {
 	return s.workDir
 }
 
-func (s *Server) currentSandbox() *builtin.FileSandbox {
-	s.wsMu.Lock()
-	defer s.wsMu.Unlock()
-	return s.sandbox
-}
-
 func (s *Server) setWorkDir(abs string) {
 	s.wsMu.Lock()
 	s.workDir = abs
-	s.sandbox = builtin.NewFileSandbox(abs)
 	s.wsMu.Unlock()
 }
 
@@ -355,6 +349,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /{$}", s.serveAsset("assets/index.html", "text/html; charset=utf-8"))
 
+
 	mux.HandleFunc("POST /api/chat/stream", s.handleChatStream)
 	mux.HandleFunc("POST /api/chat/queue", s.handleChatQueue)
 	mux.HandleFunc("DELETE /api/chat/queue", s.handleChatQueueClear)
@@ -385,14 +380,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/archive", s.handleArchiveSession)
 	mux.HandleFunc("POST /api/sessions/rollback", s.handleRollback)
 	mux.HandleFunc("DELETE /api/sessions", s.handleDeleteSession)
+	mux.HandleFunc("GET /api/sessions/{id}/export", s.handleExportSessionMarkdown)
+	mux.HandleFunc("GET /api/knowledge", s.handleKnowledgeList)
+	mux.HandleFunc("POST /api/knowledge/upload", s.handleKnowledgeUpload)
+	mux.HandleFunc("POST /api/knowledge/text", s.handleKnowledgeAddText)
+	mux.HandleFunc("DELETE /api/knowledge/{id}", s.handleKnowledgeDelete)
+	mux.HandleFunc("POST /api/knowledge/search", s.handleKnowledgeSearch)
 	mux.HandleFunc("GET /api/rag/status", s.handleRAGStatus)
 	mux.HandleFunc("POST /api/rag/dir", s.handleRAGSetDir)
 	mux.HandleFunc("GET /api/prompt", s.handlePromptGet)
 	mux.HandleFunc("POST /api/prompt", s.handlePromptSet)
-	mux.HandleFunc("GET /api/fs/tree", s.handleFSTree)
-	mux.HandleFunc("GET /api/fs/files", s.handleFSFiles)
-	mux.HandleFunc("GET /api/fs/read", s.handleFSRead)
-	mux.HandleFunc("GET /api/fs/diff", s.handleFSDiff)
 
 	mux.HandleFunc("GET /api/health/models", s.handleModelHealth)
 	mux.HandleFunc("GET /api/cache/stats", s.handleCacheStats)

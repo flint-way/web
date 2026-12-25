@@ -1,7 +1,6 @@
 package server
 
 import (
-	agent2 "github.com/flint-way/core/agent"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -14,6 +13,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
+
+	agent2 "github.com/flint-way/core/agent"
 )
 
 func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
@@ -101,8 +103,9 @@ func (s *Server) handleChatQueueClear(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Message     string              `json:"message"`
-		Attachments []agent2.Attachment `json:"attachments,omitempty"`
+		Message      string              `json:"message"`
+		Attachments  []agent2.Attachment `json:"attachments,omitempty"`
+		UseKnowledge bool                `json:"use_knowledge,omitempty"`
 	}
 	if err := readJSONBody(r, &req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -154,12 +157,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 				"phase":     td.Phase,
 				"detail":    td.Detail,
 			})
-			if td.Phase == "done" {
-				switch td.Call.Function.Name {
-				case "write_file", "edit_file", "delete_file", "mkdir":
-					sendEvent("fs_changed", map[string]string{"tool": td.Call.Function.Name})
-				}
-			}
+
 		case agent2.EventReasoning:
 			if chunk, ok := ev.Data.(string); ok {
 				sendEvent("reasoning", map[string]string{"text": chunk})
@@ -210,6 +208,11 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 
+	if req.UseKnowledge {
+		hits := s.agent.RetrieveAndInject(ctx, req.Message)
+		sendEvent("knowledge", map[string]interface{}{"hits": hits})
+	}
+
 	_, err := s.agent.RunStreamWithAttachments(ctx, req.Message, req.Attachments, func(chunk string) {
 		sendEvent("chunk", map[string]string{"text": chunk})
 	})
@@ -238,9 +241,12 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type uploadResponse struct {
-		URL  string `json:"url"`
-		Name string `json:"name"`
-		Mime string `json:"mime"`
+		Kind      agent2.AttachmentKind `json:"kind"`
+		URL       string                `json:"url,omitempty"`
+		Name      string                `json:"name"`
+		Mime      string                `json:"mime"`
+		Text      string                `json:"text,omitempty"`
+		SizeBytes int64                 `json:"size_bytes"`
 	}
 	var results []uploadResponse
 	for _, fh := range files {
@@ -255,16 +261,49 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			writeInternalError(w, "读取上传文件失败", err)
 			return
 		}
-		mimeType := mime.TypeByExtension(filepath.Ext(fh.Filename))
+		ext := strings.ToLower(filepath.Ext(fh.Filename))
+		mimeType := mime.TypeByExtension(ext)
 		if mimeType == "" {
 			mimeType = http.DetectContentType(data)
 		}
-		b64 := base64.StdEncoding.EncodeToString(data)
-		results = append(results, uploadResponse{
-			URL:  "data:" + mimeType + ";base64," + b64,
-			Name: fh.Filename,
-			Mime: mimeType,
-		})
+		if idx := strings.Index(mimeType, ";"); idx > 0 {
+			mimeType = strings.TrimSpace(mimeType[:idx])
+		}
+
+		item := uploadResponse{
+			Name:      fh.Filename,
+			Mime:      mimeType,
+			SizeBytes: int64(len(data)),
+		}
+
+		switch {
+		case strings.HasPrefix(mimeType, "image/"):
+			item.Kind = agent2.AttachmentKindImage
+			item.URL = "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data)
+		case ext == ".pdf" || mimeType == "application/pdf":
+			item.Kind = agent2.AttachmentKindDocument
+			item.Mime = "application/pdf"
+			if extracted := extractPDFText(data); extracted != "" {
+				item.Text = extracted
+			} else {
+				item.Text = "[PDF 文件未提取到可选中文本，可能为扫描件或加密文档]"
+			}
+		case isUploadedTextDoc(ext, mimeType):
+			item.Kind = agent2.AttachmentKindText
+			text := strings.ReplaceAll(string(data), "\r\n", "\n")
+			if !utf8.ValidString(text) {
+				text = strings.ToValidUTF8(text, "")
+			}
+			const maxTextRunes = 60000
+			if runes := []rune(text); len(runes) > maxTextRunes {
+				text = string(runes[:maxTextRunes]) + "\n... [文档内容过长已截断]"
+			}
+			item.Text = text
+		default:
+			item.Kind = agent2.AttachmentKindBinary
+			item.URL = "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data)
+		}
+		results = append(results, item)
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"files": results})
 }

@@ -1,68 +1,139 @@
-import React from 'react';
+import { useState } from 'react';
 import {
-  AppWindow,
+  Check,
   Copy,
-  Minus,
+  Download,
+  FileCode2,
+  FileText,
   Moon,
   PanelLeft,
   PanelRight,
-  Pin,
-  PinOff,
-  Square,
   Sun,
-  X,
 } from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  buildSessionMarkdown,
+  buildStandaloneShareHTML,
+  copyTextToClipboard,
+  downloadTextFile,
+  sanitizeFilename,
+} from '@flint-way/utils';
+import { api } from '@/lib/api';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useUIStore, useWorkbenchStore } from '@/store/useFlintwayStore';
 import { cn } from '@/lib/utils';
 
 export function Titlebar() {
   const { theme, toggleTheme, leftCollapsed, setLeftCollapsed, rightOpen, setRightOpen } = useUIStore();
-  const {
-    platformMode,
-    currentSessionTitle,
-    contextTokens,
-    maxContextTokens,
-    caps,
-    callNative,
-    windowMaximized,
-    windowPinned,
-    syncWindowState,
-    toggleWindowPin,
-    openNewWindow,
-  } = useWorkbenchStore();
+  const { currentSessionId, currentSessionTitle, currentModel } = useWorkbenchStore();
 
-  const pct = Math.min(100, Math.round((contextTokens / Math.max(1, maxContextTokens)) * 100));
-  const ctxLabel = `${contextTokens >= 1000 ? (contextTokens / 1000).toFixed(1) + 'k' : contextTokens} / ${Math.round(
-    maxContextTokens / 1000
-  )}k`;
+  const [exportOpen, setExportOpen] = useState(false);
+  const [includeReasoning, setIncludeReasoning] = useState(true);
+  const [includeImages, setIncludeImages] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [copiedMd, setCopiedMd] = useState(false);
 
-  const handleDoubleClick = async (e: React.MouseEvent<HTMLElement>) => {
-    if (!caps.nativeWindow) return;
-    const target = e.target as HTMLElement;
-    if (target.closest('button, a, input, .no-drag')) return;
-    await callNative('window.maximize');
-    setTimeout(() => void syncWindowState(), 60);
+  const loadCurrentMessages = async () => {
+    if (!currentSessionId) {
+      toast.info('当前没有可导出的会话');
+      return null;
+    }
+    const res = await api.getSessionMessages(currentSessionId);
+    const msgs = res.messages || [];
+    if (msgs.length === 0) {
+      toast.info('当前会话暂无消息可导出');
+      return null;
+    }
+    return msgs;
+  };
+
+  const handleExportHTML = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const msgs = await loadCurrentMessages();
+      if (!msgs) return;
+      const title = currentSessionTitle || 'Flintway 会话分享';
+      const html = buildStandaloneShareHTML(title, msgs, {
+        includeReasoning,
+        includeImages,
+        model: currentModel,
+      });
+      downloadTextFile(html, `${sanitizeFilename(title, 'flintway-share')}.html`, 'text/html;charset=utf-8');
+      toast.success('已导出独立 HTML 分享页（发给他人双击即可查看）');
+      setExportOpen(false);
+    } catch (e) {
+      toast.error('导出 HTML 失败：' + (e as Error).message);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleExportMarkdown = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const msgs = await loadCurrentMessages();
+      if (!msgs) return;
+      const title = currentSessionTitle || 'Flintway 会话记录';
+      const md = buildSessionMarkdown(title, msgs, {
+        includeReasoning,
+        includeImages,
+        model: currentModel,
+      });
+      downloadTextFile(md, `${sanitizeFilename(title, 'flintway-session')}.md`, 'text/markdown;charset=utf-8');
+      toast.success('已导出当前会话为 Markdown');
+      setExportOpen(false);
+    } catch (e) {
+      toast.error('导出 Markdown 失败：' + (e as Error).message);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleCopyMarkdown = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const msgs = await loadCurrentMessages();
+      if (!msgs) return;
+      const title = currentSessionTitle || 'Flintway 会话记录';
+      const md = buildSessionMarkdown(title, msgs, {
+        includeReasoning,
+        includeImages,
+        model: currentModel,
+      });
+      const ok = await copyTextToClipboard(md);
+      if (ok) {
+        setCopiedMd(true);
+        setTimeout(() => setCopiedMd(false), 1800);
+        toast.success('已复制会话 Markdown 到剪贴板');
+      } else {
+        toast.error('复制失败，请检查浏览器剪贴板权限');
+      }
+    } catch (e) {
+      toast.error('复制失败：' + (e as Error).message);
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
-    <header
-      onDoubleClick={handleDoubleClick}
-      className="titlebar flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 select-none"
-    >
+    <header className="titlebar flex h-11 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 sm:px-3 select-none">
       <div className="flex min-w-0 items-center gap-2">
         <button
           type="button"
           onClick={() => setLeftCollapsed((v) => !v)}
-          title="切换左侧栏 (Ctrl+B)"
+          title="切换会话侧栏 (Ctrl+B)"
           className={cn(
-            'no-drag inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer',
+            'inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer',
             !leftCollapsed && 'text-[var(--text-primary)]'
           )}
         >
           <PanelLeft className="h-4 w-4" />
         </button>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <img
             src="/brand.svg"
             alt="Flintway"
@@ -71,14 +142,11 @@ export function Titlebar() {
           <span className="text-xs font-semibold tracking-wider text-[var(--text-primary)]">
             Flintway
           </span>
-          <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase">
-            {platformMode === 'desktop' ? 'DESKTOP' : 'WEB'}
-          </span>
         </div>
 
-        <span className="text-[var(--border-strong)]">/</span>
+        <span className="hidden sm:inline text-[var(--border-strong)]">/</span>
         <span
-          className="max-w-[240px] truncate text-xs font-medium text-[var(--text-secondary)]"
+          className="hidden sm:inline max-w-[260px] truncate text-xs font-medium text-[var(--text-secondary)]"
           title={currentSessionTitle}
         >
           {currentSessionTitle}
@@ -86,32 +154,85 @@ export function Titlebar() {
       </div>
 
       <div className="flex items-center gap-1.5">
-        <div
-          className="no-drag hidden sm:flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-base)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)]"
-          title={`当前上下文窗口估算用量 (${pct}%)`}
-        >
-          <span className="h-1.5 w-14 overflow-hidden rounded-full bg-[var(--bg-muted)]">
-            <span
-              className={cn(
-                'block h-full rounded-full transition-all duration-300',
-                pct > 85
-                  ? 'bg-[var(--danger)]'
-                  : pct > 65
-                  ? 'bg-[var(--warning)]'
-                  : 'bg-[var(--accent)]'
-              )}
-              style={{ width: `${pct}%` }}
-            />
-          </span>
-          <span className="font-mono text-[10px]">{ctxLabel}</span>
-        </div>
+        <Popover open={exportOpen} onOpenChange={setExportOpen}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              title="导出独立 HTML 分享页或 Markdown"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">导出 / 分享</span>
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-64 p-2.5">
+            <div className="mb-2 text-[11px] font-semibold text-[var(--text-primary)]">
+              纯前端导出与离线分享
+            </div>
+
+            <div className="mb-2.5 space-y-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-2 text-[11px] text-[var(--text-secondary)]">
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span>保留思考过程</span>
+                <input
+                  type="checkbox"
+                  checked={includeReasoning}
+                  onChange={(e) => setIncludeReasoning(e.target.checked)}
+                  className="accent-[var(--accent)] cursor-pointer"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span>保留上传图片</span>
+                <input
+                  type="checkbox"
+                  checked={includeImages}
+                  onChange={(e) => setIncludeImages(e.target.checked)}
+                  className="accent-[var(--accent)] cursor-pointer"
+                />
+              </label>
+            </div>
+
+            <div className="space-y-1">
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => void handleExportHTML()}
+                className="flex w-full items-center gap-2 rounded-md bg-[var(--accent)] px-2.5 py-1.5 text-left text-xs font-medium text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 cursor-pointer"
+              >
+                <FileCode2 className="h-3.5 w-3.5 shrink-0" />
+                <span>导出独立 HTML 分享页</span>
+              </button>
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => void handleExportMarkdown()}
+                className="flex w-full items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-left text-xs text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
+              >
+                <FileText className="h-3.5 w-3.5 shrink-0" />
+                <span>导出 Markdown (.md)</span>
+              </button>
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => void handleCopyMarkdown()}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
+              >
+                {copiedMd ? (
+                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>{copiedMd ? '已复制 Markdown' : '复制 Markdown'}</span>
+              </button>
+            </div>
+          </PopoverContent>
+        </Popover>
 
         <button
           type="button"
           onClick={() => setRightOpen((v) => !v)}
-          title="切换右侧工作台面板"
+          title="切换右侧面板（Artifact / 知识库）"
           className={cn(
-            'no-drag inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors cursor-pointer',
+            'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors cursor-pointer',
             rightOpen
               ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent-hover)]'
               : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -125,64 +246,11 @@ export function Titlebar() {
           type="button"
           onClick={toggleTheme}
           title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
-          className="no-drag inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] cursor-pointer"
+          className="inline-flex h-7 w-7 sm:w-auto items-center justify-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] sm:px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] cursor-pointer"
         >
           {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          <span className="hidden sm:inline">{theme === 'dark' ? '浅色' : '深色'}</span>
+          <span className="hidden lg:inline">{theme === 'dark' ? '浅色' : '深色'}</span>
         </button>
-
-        {caps.nativeWindow && (
-          <div className="no-drag ml-1 flex items-center gap-0.5 border-l border-[var(--border-subtle)] pl-1.5">
-            <button
-              type="button"
-              onClick={() => void toggleWindowPin()}
-              title={windowPinned ? '取消窗口置顶' : '窗口置顶 (Always on Top)'}
-              className={cn(
-                'inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer',
-                windowPinned
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent-hover)]'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-              )}
-            >
-              {windowPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => void openNewWindow()}
-              title="新建独立窗口"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              <AppWindow className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void callNative('window.minimize')}
-              title="最小化 (Alt+Space 随时呼出)"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              <Minus className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                await callNative('window.maximize');
-                setTimeout(() => void syncWindowState(), 60);
-              }}
-              title={windowMaximized ? '还原' : '最大化'}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              {windowMaximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => void callNative('window.close')}
-              title="最小化到系统托盘"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-red-500/20 hover:text-red-400 cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
       </div>
     </header>
   );

@@ -51,11 +51,13 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<ThemeMode>(
     () => (localStorage.getItem('flintway_theme') === 'light' ? 'light' : 'dark')
   );
-  const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [leftCollapsed, setLeftCollapsed] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
   const [leftView, setLeftView] = useState<LeftView>('sessions');
   const [rightOpen, setRightOpen] = useState(false);
   const [activeView, setActiveView] = useState<ActiveView>('chat');
-  const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>('preview');
+  const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>('artifact');
 
   const [settings, setSettings] = useState<UserSettings>(() => readStoredJSON('flintway_settings', {}));
   const [hiddenExtensions, setHiddenExtensions] = useState<string[]>(() =>

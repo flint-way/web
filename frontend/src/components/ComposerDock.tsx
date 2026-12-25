@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
+  BookOpen,
   Check,
   ChevronUp,
   ClipboardPaste,
@@ -14,6 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { extractClipboardFiles, isImageAttachment } from '@flint-way/utils';
 import { useFlintway } from '@/store/useFlintwayStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -299,6 +301,7 @@ export function ComposerDock() {
   const {
     attachments,
     setAttachments,
+    uploadFiles,
     pickAttachments,
     busy,
     queuedCount,
@@ -306,21 +309,18 @@ export function ComposerDock() {
     clearQueue,
     sendMessage,
     stopStreaming,
-    permissionMode,
-    setPermissionMode,
+    useKnowledge,
+    setUseKnowledge,
+    openWorkbenchTab,
+    createSession,
     currentModel,
     models,
     modelsData,
     switchModel,
-    workspaceFiles,
-    setNewSessionModalOpen,
     composerDraftInsert,
-    caps,
-    readClipboardToComposer,
   } = useFlintway();
 
   const [input, setInput] = useState('');
-  const [permOpen, setPermOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [customModel, setCustomModel] = useState('');
   const [mentionIdx, setMentionIdx] = useState(0);
@@ -329,45 +329,42 @@ export function ComposerDock() {
   const slashCommands = useMemo(
     () => [
       {
-        name: '/plan',
-        desc: '切换为只读规划模式 (Read-Only)',
-        run: () => void setPermissionMode('readonly'),
+        name: '/kb',
+        desc: '开启优先查知识库并打开右侧知识库面板',
+        run: () => {
+          setUseKnowledge(true);
+          openWorkbenchTab('knowledge');
+          toast.success('已开启「优先查知识库」');
+        },
       },
       {
-        name: '/ask',
-        desc: '切换为人工审批模式 (Ask)',
-        run: () => void setPermissionMode('ask'),
+        name: '/web',
+        desc: '联网搜索最新资料并结构化汇总',
+        template: '请联网搜索并整理以下问题：',
       },
       {
-        name: '/fast',
-        desc: '切换为快速审查模式 (Fast)',
-        run: () => void setPermissionMode('fast'),
+        name: '/mermaid',
+        desc: '生成 Mermaid 流程图 / 架构图并在右侧预览',
+        template: '请用 Mermaid 图表直观展示以下内容：',
       },
       {
-        name: '/auto',
-        desc: '切换为自动放行模式 (Auto)',
-        run: () => void setPermissionMode('auto'),
-      },
-      {
-        name: '/review',
-        desc: '审查当前 Git 变更与潜在风险',
-        prompt: '请先调用 run_command 执行 git diff 或查看变更文件，然后对当前改动做严格的代码审查。',
-      },
-      {
-        name: '/test',
-        desc: '运行全量 go test ./... 并分析结果',
-        prompt: '请运行 go test ./... 并汇报测试结果，如有失败请定位原因。',
+        name: '/new',
+        desc: '一键新建空白对话',
+        run: () => void createSession(''),
       },
       {
         name: '/clear',
-        desc: '清空当前上下文并新建会话',
-        run: () => setNewSessionModalOpen(true),
+        desc: '清空当前草稿与待发送附件',
+        run: () => {
+          setAttachments([]);
+          toast.info('已清空当前草稿与附件');
+        },
       },
     ],
-    [setPermissionMode, setNewSessionModalOpen]
+    [setUseKnowledge, openWorkbenchTab, createSession, setAttachments]
   );
 
-  // External insertion (e.g. from @引用到对话 or Extensions createPrompt)
+  // External insertion
   useEffect(() => {
     if (!composerDraftInsert) return;
     setInput((prev) => (prev ? `${prev} ${composerDraftInsert.text}` : composerDraftInsert.text));
@@ -382,7 +379,7 @@ export function ComposerDock() {
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [input]);
 
-  // Compute autocomplete matches
+  // Compute Web slash autocomplete matches
   const mentionState = useMemo(() => {
     const slashMatch = input.match(/^\/([^\s]*)$/);
     if (slashMatch) {
@@ -392,34 +389,28 @@ export function ComposerDock() {
         .map((c) => ({ kind: 'slash' as const, label: c.name, desc: c.desc, cmd: c }));
       return items.length ? { mode: 'slash' as const, items } : null;
     }
-    const atMatch = input.match(/(^|\s)@([^\s]*)$/);
-    if (atMatch) {
-      const q = atMatch[2].toLowerCase();
-      const items = workspaceFiles
-        .filter((f) => f.toLowerCase().includes(q))
-        .slice(0, 12)
-        .map((f) => ({ kind: 'file' as const, label: f, desc: '工作区文件' }));
-      return items.length ? { mode: 'file' as const, items } : null;
-    }
     return null;
-  }, [input, slashCommands, workspaceFiles]);
+  }, [input, slashCommands]);
 
   useEffect(() => {
     setMentionIdx(0);
   }, [mentionState?.mode, mentionState?.items.length]);
 
+  const executeSlash = (cmd: (typeof slashCommands)[number]) => {
+    if ('template' in cmd && cmd.template) {
+      setInput(cmd.template);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+      return;
+    }
+    setInput('');
+    if ('run' in cmd && cmd.run) cmd.run();
+  };
+
   const applyMention = (idx: number) => {
     if (!mentionState) return;
     const item = mentionState.items[idx];
     if (!item) return;
-    if (item.kind === 'slash') {
-      setInput('');
-      if (item.cmd.run) item.cmd.run();
-      else if (item.cmd.prompt) void sendMessage(item.cmd.prompt);
-      return;
-    }
-    setInput((prev) => prev.replace(/@([^\s]*)$/, `@${item.label} `));
-    textareaRef.current?.focus();
+    executeSlash(item.cmd);
   };
 
   const handleSend = () => {
@@ -427,16 +418,12 @@ export function ComposerDock() {
     if (!trimmed) return;
     const exactSlash = slashCommands.find((c) => c.name === trimmed);
     if (exactSlash) {
-      setInput('');
-      if (exactSlash.run) exactSlash.run();
-      else if (exactSlash.prompt) void sendMessage(exactSlash.prompt);
+      executeSlash(exactSlash);
       return;
     }
     setInput('');
     void sendMessage(trimmed);
   };
-
-  const activePerm = PERM_OPTIONS.find((p) => p.mode === permissionMode) || PERM_OPTIONS[1];
 
   return (
     <div className="shrink-0 bg-[var(--bg-base)] px-4 pb-3 pt-1">
@@ -495,22 +482,33 @@ export function ComposerDock() {
           {/* Attachment Strip */}
           {attachments.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5 px-1">
-              {attachments.map((att, idx) => (
-                <div
-                  key={idx}
-                  className="flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] text-[var(--text-secondary)]"
-                >
-                  <FileText className="h-3 w-3 text-[var(--accent)]" />
-                  <span className="max-w-[140px] truncate">{att.name || '附件'}</span>
-                  <button
-                    type="button"
-                    onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                    className="rounded hover:text-[var(--danger)] cursor-pointer"
+              {attachments.map((att, idx) => {
+                const isImg = isImageAttachment(att) && Boolean(att.url);
+                return (
+                  <div
+                    key={idx}
+                    className="flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] text-[var(--text-secondary)]"
                   >
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-              ))}
+                    {isImg ? (
+                      <img
+                        src={att.url}
+                        alt={att.name || 'image'}
+                        className="h-7 w-7 rounded object-cover border border-[var(--border-subtle)]"
+                      />
+                    ) : (
+                      <FileText className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+                    )}
+                    <span className="max-w-[140px] truncate">{att.name || '附件'}</span>
+                    <button
+                      type="button"
+                      onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                      className="rounded hover:text-[var(--danger)] cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -519,6 +517,18 @@ export function ComposerDock() {
             rows={1}
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            onPaste={(e) => {
+              const { files, rejected } = extractClipboardFiles(e.clipboardData, {
+                maxFileSizeBytes: 20 * 1024 * 1024,
+              });
+              if (files.length > 0) {
+                e.preventDefault();
+                void uploadFiles(files);
+              }
+              if (rejected.length > 0) {
+                toast.error(`有 ${rejected.length} 个粘贴文件超过 20MB 限制，已跳过`);
+              }
+            }}
             onKeyDown={(e) => {
               if (mentionState) {
                 if (e.key === 'ArrowDown') {
@@ -547,7 +557,7 @@ export function ComposerDock() {
                 handleSend();
               }
             }}
-            placeholder="输入指令…（@ 引用文件 · / 快捷命令 · 运行中可直接插队）"
+            placeholder="输入问题…（Ctrl+V 粘贴图片 · 拖拽上传文档 · / 快捷命令）"
             className="w-full resize-none bg-transparent px-2 py-1 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
 
@@ -556,63 +566,11 @@ export function ComposerDock() {
               <button
                 type="button"
                 onClick={() => void pickAttachments()}
-                title={caps.nativeFiles ? '添加附件（桌面原生文件选择）' : '添加附件'}
+                title="上传文档（PDF / Markdown / TXT）或图片"
                 className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <Paperclip className="h-3.5 w-3.5" />
               </button>
-              {caps.hostBridge && (
-                <button
-                  type="button"
-                  onClick={() => void readClipboardToComposer()}
-                  title="读取系统剪贴板并导入提问"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  <ClipboardPaste className="h-3.5 w-3.5" />
-                </button>
-              )}
-
-              {/* Permission Picker */}
-              <Popover open={permOpen} onOpenChange={setPermOpen}>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    title="切换执行权限模式"
-                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    {activePerm.icon}
-                    <span>{activePerm.label}</span>
-                    <ChevronUp className="h-3 w-3 opacity-60" />
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent side="top" className="w-64 p-1.5">
-                  <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
-                    执行权限
-                  </div>
-                  {PERM_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.mode}
-                      type="button"
-                      onClick={() => {
-                        void setPermissionMode(opt.mode);
-                        setPermOpen(false);
-                      }}
-                      className={cn(
-                        'flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer',
-                        opt.mode === permissionMode
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent-hover)]'
-                          : 'hover:bg-[var(--bg-hover)]'
-                      )}
-                    >
-                      <span className="mt-0.5 shrink-0">{opt.icon}</span>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-medium">{opt.label}</div>
-                        <div className="text-[10px] text-[var(--text-muted)]">{opt.desc}</div>
-                      </div>
-                    </button>
-                  ))}
-                </PopoverContent>
-              </Popover>
 
               {/* Model Picker */}
               <Popover open={modelOpen} onOpenChange={setModelOpen}>
@@ -708,6 +666,27 @@ export function ComposerDock() {
                   </div>
                 </PopoverContent>
               </Popover>
+
+              {/* Priority Knowledge Base Toggle */}
+              <button
+                type="button"
+                onClick={() => setUseKnowledge((v) => !v)}
+                onDoubleClick={() => openWorkbenchTab('knowledge')}
+                title={
+                  useKnowledge
+                    ? '已开启：本轮提问将自动检索并注入全局知识库（点击关闭，双击打开知识库面板）'
+                    : '默认关闭：由模型按需调用 search_knowledge 工具（点击开启强制优先查知识库）'
+                }
+                className={cn(
+                  'inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer',
+                  useKnowledge
+                    ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent-hover)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                )}
+              >
+                <BookOpen className="h-3 w-3 shrink-0" />
+                <span className="hidden sm:inline">{useKnowledge ? '优先查知识库' : '知识库'}</span>
+              </button>
             </div>
 
             <div className="flex items-center gap-1.5">

@@ -46,8 +46,8 @@ const VIEW_META: Record<
     icon: <ListChecks className="h-4 w-4 text-[var(--accent)]" />,
   },
   knowledge: {
-    title: '知识库、跨会话经验与提示词',
-    desc: '管理本地 RAG 知识目录、跨会话避坑经验库以及 System Prompt。',
+    title: '系统提示词与只读工具',
+    desc: '自定义 System Prompt、跨会话经验与查看已装配的只读工具；全局知识库统一在对话页右侧面板管理。',
     icon: <BookOpen className="h-4 w-4 text-[var(--accent)]" />,
   },
   extensions: {
@@ -480,10 +480,28 @@ export function MainViewHost() {
 
           {activeView === 'knowledge' && (
             <>
-              <ExperiencesSection />
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-                <ConfigPane />
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+                <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                  <BookOpen className="h-4 w-4 text-[var(--accent)]" />
+                  <span>全局持久 RAG 知识库（PDF / Markdown / TXT 上传与检索测试）已整合至对话页右侧工作台。</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openWorkbenchTab('knowledge')}
+                  className="rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] cursor-pointer"
+                >
+                  打开右侧知识库面板
+                </button>
               </div>
+              <div className="grid gap-5 lg:grid-cols-2">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+                  <ConfigPane />
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+                  <ToolsPane />
+                </div>
+              </div>
+              <ExperiencesSection />
             </>
           )}
 

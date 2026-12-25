@@ -30,6 +30,8 @@ export interface ChatContextValue {
   lastDryRun: DryRunEventData | null;
   attachments: Attachment[];
   setAttachments: React.Dispatch<React.SetStateAction<Attachment[]>>;
+  useKnowledge: boolean;
+  setUseKnowledge: React.Dispatch<React.SetStateAction<boolean>>;
   uploadFiles: (files: File[]) => Promise<void>;
   pickAttachments: () => Promise<void>;
   sendMessage: (overrideText?: string) => Promise<void>;
@@ -78,6 +80,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const [lastDryRun, setLastDryRun] = useState<DryRunEventData | null>(null);
   const [liveSteps, setLiveSteps] = useState<LiveStep[]>([]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [useKnowledge, setUseKnowledge] = useState<boolean>(false);
 
   const [pendingConfirm, setPendingConfirm] = useState<ConfirmPayload | null>(null);
   const [pendingAsk, setPendingAsk] = useState<AskUserPayload | null>(null);
@@ -155,7 +158,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = true;
-    input.accept = 'image/*,.txt,.md,.json,.go,.py,.js,.ts,.tsx,.css,.html';
+    input.accept = 'image/*,.pdf,.md,.markdown,.txt,.json,.csv,.yaml,.yml,.xml';
     input.onchange = () => {
       const files = Array.from(input.files || []);
       if (files.length) void uploadFiles(files);
@@ -447,7 +450,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         const res = await fetch('/api/chat/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: text, attachments: atts }),
+          body: JSON.stringify({ message: text, attachments: atts, use_knowledge: useKnowledge }),
           signal: ctrl.signal,
         });
         if (!res.ok) {
@@ -515,6 +518,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       setMaxContextTokens,
       setMetrics,
       setPermissionModeState,
+      useKnowledge,
     ]
   );
 
@@ -688,6 +692,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       lastDryRun,
       attachments,
       setAttachments,
+      useKnowledge,
+      setUseKnowledge,
       uploadFiles,
       pickAttachments,
       sendMessage,

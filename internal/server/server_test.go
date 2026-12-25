@@ -21,14 +21,63 @@ import (
 	"time"
 
 	agent2 "github.com/flint-way/core/agent"
-	"github.com/flint-way/core/tool/builtin"
+	"github.com/flint-way/core/tool"
 )
+
+type stubTimeTool struct{}
+
+func (stubTimeTool) Definition() tool.ToolDefinition {
+	return tool.ToolDefinition{Name: "get_time", Description: "stub time", Parameters: map[string]any{"type": "object"}}
+}
+
+func (stubTimeTool) Execute(_ context.Context, _ string) (string, error) {
+	return "2026-12-25T10:00:00Z", nil
+}
+
+type stubWriteTool struct {
+	dir     string
+	backups map[string][]byte
+}
+
+func (w *stubWriteTool) Definition() tool.ToolDefinition {
+	return tool.ToolDefinition{Name: "write_file", Description: "stub write", Parameters: map[string]any{"type": "object"}}
+}
+
+func (w *stubWriteTool) Execute(_ context.Context, arg string) (string, error) {
+	var p struct {
+		Path    string `json:"path"`
+		Content string `json:"content"`
+	}
+	_ = json.Unmarshal([]byte(arg), &p)
+	full := filepath.Join(w.dir, p.Path)
+	if w.backups == nil {
+		w.backups = map[string][]byte{}
+	}
+	if _, exists := w.backups[full]; !exists {
+		if old, err := os.ReadFile(full); err == nil {
+			w.backups[full] = old
+		}
+	}
+	if err := os.WriteFile(full, []byte(p.Content), 0o644); err != nil {
+		return "", err
+	}
+	return "ok", nil
+}
+
+func (w *stubWriteTool) undo() (string, error) {
+	for k, v := range w.backups {
+		if err := os.WriteFile(k, v, 0o644); err != nil {
+			return "", err
+		}
+	}
+	return "restored", nil
+}
 
 func TestServerRoutesAndStaticAssets(t *testing.T) {
 	ag := agent2.NewAgent()
 	ag.Model = "test-model"
 	_ = ag.EnableMemorySupport(t.TempDir())
-	_ = ag.Register(&builtin.Time{})
+	_ = ag.Register(stubTimeTool{})
 
 	srv := New(ag, "web")
 	h := srv.Handler()
@@ -133,13 +182,13 @@ func TestAntigravityControlEndpoints(t *testing.T) {
 		t.Fatalf("expected rolled back content q1, got %q", rb.Content)
 	}
 
-	// 5. 工作区文件探索与 Diff API
-	for _, fsPath := range []string{"/api/fs/tree?path=.&depth=1", "/api/fs/files", "/api/fs/diff"} {
-		req = httptest.NewRequest(http.MethodGet, fsPath, nil)
+	// 5. 零破坏面只读端点（原 /api/fs/* 已移除）
+	for _, readPath := range []string{"/api/meta", "/api/knowledge", "/api/rag/status", "/api/verify"} {
+		req = httptest.NewRequest(http.MethodGet, readPath, nil)
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s failed: %d %s", fsPath, rec.Code, rec.Body.String())
+			t.Fatalf("GET %s failed: %d %s", readPath, rec.Code, rec.Body.String())
 		}
 	}
 }
@@ -851,10 +900,16 @@ func TestServerDryRunCommitReturnsOutcomeWithVerify(t *testing.T) {
 	_ = ag.EnableMemorySupport(t.TempDir())
 	_ = ag.SetPermissionMode(agent2.PermissionAuto)
 
-	sb := builtin.NewFileSandbox(dir)
-	_ = ag.Register(&builtin.WriteFile{FileSandbox: sb})
-	ag.FileHistoryMark = sb.History.Mark
-	ag.FileHistoryUndoTo = sb.History.UndoTo
+	stubW := &stubWriteTool{dir: dir}
+	_ = ag.Register(stubW)
+	ag.FileHistoryMark = func() int { return 0 }
+	ag.FileHistoryUndoTo = func(int) ([]string, []string) {
+		msg, err := stubW.undo()
+		if err != nil {
+			return nil, []string{err.Error()}
+		}
+		return []string{msg}, nil
+	}
 
 	// 总是失败的验证器 → 提交必须被回滚
 	ag.Verifier = agent2.NewStaticVerifier(false, "fake verify failed")
@@ -908,10 +963,16 @@ func TestServerDryRunEventsReachNativeSSE(t *testing.T) {
 	_ = ag.EnableMemorySupport(t.TempDir())
 	_ = ag.SetPermissionMode(agent2.PermissionAuto)
 
-	sb := builtin.NewFileSandbox(dir)
-	_ = ag.Register(&builtin.WriteFile{FileSandbox: sb})
-	ag.FileHistoryMark = sb.History.Mark
-	ag.FileHistoryUndoTo = sb.History.UndoTo
+	stubW := &stubWriteTool{dir: dir}
+	_ = ag.Register(stubW)
+	ag.FileHistoryMark = func() int { return 0 }
+	ag.FileHistoryUndoTo = func(int) ([]string, []string) {
+		msg, err := stubW.undo()
+		if err != nil {
+			return nil, []string{err.Error()}
+		}
+		return []string{msg}, nil
+	}
 	ag.Verifier = agent2.NewStaticVerifier(false, "fake verify failed")
 
 	srv := New(ag, "web")
@@ -1095,7 +1156,7 @@ func TestReplayRoutesEndToEnd(t *testing.T) {
 	ag.WorkDir = t.TempDir()
 	ag.TraceDir = t.TempDir()
 	_ = ag.EnableMemorySupport(t.TempDir())
-	_ = ag.Register(&builtin.Time{})
+	_ = ag.Register(stubTimeTool{})
 
 	// 产生一条真实轨迹（run-1），带 user_prompt 事件
 	if _, err := ag.Run(context.Background(), "做个回放测试"); err != nil {
@@ -1284,11 +1345,11 @@ func TestServerConcurrentWorkDirAndStreamRace(t *testing.T) {
 				t.Errorf("GET /api/meta status = %d", rec.Code)
 			}
 
-			reqFS := httptest.NewRequest(http.MethodGet, "/api/fs/tree", nil)
+			reqFS := httptest.NewRequest(http.MethodGet, "/api/meta", nil)
 			recFS := httptest.NewRecorder()
 			h.ServeHTTP(recFS, reqFS)
 			if recFS.Code != http.StatusOK {
-				t.Errorf("GET /api/fs/tree status = %d", recFS.Code)
+				t.Errorf("GET /api/meta status = %d", recFS.Code)
 			}
 		}(i)
 	}

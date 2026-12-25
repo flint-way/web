@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Command } from 'cmdk';
 import { ArrowUp, Folder, FolderOpen, Search, Upload } from 'lucide-react';
 import { toast } from 'sonner';
+import { createWindowFileDropListener } from '@flint-way/utils';
 import { useFlintway } from '@/store/useFlintwayStore';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -22,28 +23,11 @@ export function CommandPalette() {
     setCmdPaletteOpen,
     setNewSessionModalOpen,
     toggleTheme,
-    setPermissionMode,
-    grantFastL1,
-    setLeftView,
     setLeftCollapsed,
     openWorkbenchTab,
-    loadFileTree,
-    loadChanges,
-    refreshMetrics,
     clearQueue,
-    insertIntoComposer,
     pickAttachments,
-    setWorkspaceModalOpen,
-    platformMode,
-    caps,
-    hasCap,
-    callNative,
-    changeWorkspace,
-    workdir,
     recordTaskHistory,
-    toggleWindowPin,
-    openNewWindow,
-    readClipboardToComposer,
   } = useFlintway();
 
   const commands = useMemo(
@@ -59,166 +43,53 @@ export function CommandPalette() {
         run: () => toggleTheme(),
       },
       {
-        name: '权限：只读',
-        hint: 'Read-Only',
-        run: () => void setPermissionMode('readonly'),
+        name: '切换左侧历史会话栏',
+        hint: 'Ctrl+B',
+        run: () => setLeftCollapsed((v) => !v),
       },
       {
-        name: '权限：人工审批',
-        hint: 'Ask',
-        run: () => void setPermissionMode('ask'),
+        name: '打开右侧 Artifact 预览窗',
+        hint: 'Artifact',
+        run: () => openWorkbenchTab('artifact'),
       },
       {
-        name: '权限：快速模式',
-        hint: 'Fast',
-        run: () => void setPermissionMode('fast'),
-      },
-      {
-        name: '权限：自动放行',
-        hint: 'Auto',
-        run: () => void setPermissionMode('auto'),
-      },
-      {
-        name: '权限：一键放行全部非高危',
-        hint: 'Fast Allow',
-        run: () => void grantFastL1(),
-      },
-      {
-        name: '左栏：项目与对话',
-        hint: 'View',
-        run: () => {
-          setLeftView('sessions');
-          setLeftCollapsed(false);
-        },
-      },
-      {
-        name: '左栏：资源管理器',
-        hint: 'View',
-        run: () => {
-          setLeftView('explorer');
-          setLeftCollapsed(false);
-        },
-      },
-      {
-        name: '左栏：源码变更',
-        hint: 'View',
-        run: () => {
-          setLeftView('changes');
-          setLeftCollapsed(false);
-        },
-      },
-      { name: '工作台：代码 / Diff', hint: 'Workbench', run: () => openWorkbenchTab('preview') },
-      { name: '工作台：工具', hint: 'Workbench', run: () => openWorkbenchTab('tools') },
-      { name: '工作台：模型配置', hint: 'Workbench', run: () => openWorkbenchTab('models') },
-      { name: '工作台：权限', hint: 'Workbench', run: () => openWorkbenchTab('permissions') },
-      { name: '工作台：指标', hint: 'Workbench', run: () => openWorkbenchTab('metrics') },
-      { name: '工作台：知识库与提示词', hint: 'Workbench', run: () => openWorkbenchTab('config') },
-      { name: '工作台：扩展', hint: 'Workbench', run: () => openWorkbenchTab('extensions') },
-      { name: '工作台：任务中心', hint: 'Workbench', run: () => openWorkbenchTab('tasks') },
-      { name: '工作台：本地终端', hint: '桌面', cap: 'desktop-shell', run: () => openWorkbenchTab('terminal') },
-      { name: '工作台：设置', hint: 'Workbench', run: () => openWorkbenchTab('settings') },
-      { name: '刷新文件树', hint: 'Explorer', run: () => void loadFileTree() },
-      { name: '刷新 Git 变更', hint: 'Changes', run: () => void loadChanges() },
-      { name: '刷新运行指标', hint: 'Metrics', run: () => void refreshMetrics() },
-      { name: '清空插队队列', hint: 'Queue', run: () => void clearQueue() },
-      {
-        name: '扩展：生成一个新插件方案',
-        hint: '创造模式',
-        run: () => {
-          insertIntoComposer(
-            '请基于现有 tool.Tool 接口，帮我设计一个新的内置插件：说明用途、入参 JSON schema、执行逻辑、风险等级，以及需要写进 tools_config.json 的配置项。'
-          );
-          toast.success('已填入创造模式提示词');
-        },
-      },
-      {
-        name: '添加附件',
-        hint: caps.nativeFiles ? '原生选择' : '上传',
+        name: '上传文档或图片附件 (PDF / MD / TXT / 图片)',
+        hint: '上传',
         run: () => void pickAttachments(),
       },
       {
-        name: '切换工作区目录',
-        hint: '工作区',
-        run: async () => {
-          if (platformMode === 'desktop' && caps.hostBridge) {
-            const res = await callNative('workspace.pick');
-            if (res?.ok && typeof res.path === 'string' && res.path) {
-              await changeWorkspace(res.path);
-            }
-          } else {
-            setWorkspaceModalOpen(true);
-          }
-        },
+        name: '打开知识库与提示词',
+        hint: '知识库',
+        run: () => openWorkbenchTab('config'),
       },
       {
-        name: '工作区：在文件管理器中显示',
-        hint: '桌面',
-        cap: 'desktop-shell',
-        run: () => void callNative('shell.reveal', { path: workdir }),
+        name: '打开模型配置',
+        hint: '模型',
+        run: () => openWorkbenchTab('models'),
       },
       {
-        name: '工作区：在终端中打开',
-        hint: '桌面',
-        cap: 'desktop-shell',
-        run: () => void callNative('shell.openTerminal', { path: workdir }),
+        name: '打开外观与设置',
+        hint: 'Ctrl+,',
+        run: () => openWorkbenchTab('settings'),
       },
       {
-        name: '窗口：最小化',
-        hint: '桌面',
-        cap: 'native-window',
-        run: () => void callNative('window.minimize'),
+        name: '清空插队队列',
+        hint: 'Queue',
+        run: () => void clearQueue(),
       },
       {
-        name: '窗口：最大化',
-        hint: '桌面',
-        cap: 'native-window',
-        run: () => void callNative('window.maximize'),
-      },
-      {
-        name: '窗口：切换置顶 (Always on Top)',
-        hint: '桌面',
-        cap: 'native-window',
-        run: () => void toggleWindowPin(),
-      },
-      {
-        name: '窗口：新建独立窗口',
-        hint: '桌面',
-        cap: 'native-window',
-        run: () => void openNewWindow(),
-      },
-      {
-        name: '剪贴板：读取并导入提问',
-        hint: '桌面',
-        cap: 'host-bridge',
-        run: () => void readClipboardToComposer(),
-      },
-      {
-        name: '关于 Flintway',
+        name: '关于 Flintway Web',
         hint: '品牌',
-        run: () => toast.info('Flintway · 自主推演、沙盒执行与多智能体编排工作台'),
+        run: () => toast.info('Flintway Web · 极简、零破坏面问答与知识空间'),
       },
     ],
     [
       setNewSessionModalOpen,
       toggleTheme,
-      setPermissionMode,
-      grantFastL1,
-      setLeftView,
       setLeftCollapsed,
       openWorkbenchTab,
-      loadFileTree,
-      loadChanges,
-      refreshMetrics,
-      clearQueue,
-      insertIntoComposer,
-      caps.nativeFiles,
-      caps.hostBridge,
       pickAttachments,
-      platformMode,
-      callNative,
-      changeWorkspace,
-      setWorkspaceModalOpen,
-      workdir,
+      clearQueue,
     ]
   );
 
@@ -238,33 +109,21 @@ export function CommandPalette() {
             <Command.Empty className="py-6 text-center text-xs text-[var(--text-muted)]">
               没有匹配的命令
             </Command.Empty>
-            {commands.map((c) => {
-              const off = Boolean(c.cap && !hasCap(c.cap));
-              return (
-                <Command.Item
-                  key={c.name}
-                  value={`${c.name} ${c.hint}`}
-                  onSelect={() => {
-                    setCmdPaletteOpen(false);
-                    if (off) {
-                      toast.info('该命令需要桌面端宿主支持');
-                      return;
-                    }
-                    c.run();
-                    recordTaskHistory(c.name);
-                  }}
-                  className={cn(
-                    'flex cursor-pointer items-center justify-between rounded-md px-2.5 py-2 text-xs aria-selected:bg-[var(--accent-soft)] aria-selected:text-[var(--accent-hover)]',
-                    off && 'opacity-45'
-                  )}
-                >
-                  <span>{c.name}</span>
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    {off ? '需桌面端' : c.hint}
-                  </span>
-                </Command.Item>
-              );
-            })}
+            {commands.map((c) => (
+              <Command.Item
+                key={c.name}
+                value={`${c.name} ${c.hint}`}
+                onSelect={() => {
+                  setCmdPaletteOpen(false);
+                  c.run();
+                  recordTaskHistory(c.name);
+                }}
+                className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-2 text-xs aria-selected:bg-[var(--accent-soft)] aria-selected:text-[var(--accent-hover)]"
+              >
+                <span>{c.name}</span>
+                <span className="text-[11px] text-[var(--text-muted)]">{c.hint}</span>
+              </Command.Item>
+            ))}
           </Command.List>
           <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 text-[10px] text-[var(--text-muted)]">
             <span>↑↓ 选择 · Enter 执行 · Esc 关闭</span>
@@ -491,40 +350,10 @@ export function DragDropOverlay() {
 
   useEffect(() => {
     if (caps.hostBridge) return; // 桌面端由 Wails EnableFileDrop 零拷贝接管
-    let depth = 0;
-    const hasFiles = (e: DragEvent) =>
-      Boolean(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
-
-    const onEnter = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      depth += 1;
-      setActive(true);
-    };
-    const onLeave = () => {
-      depth = Math.max(0, depth - 1);
-      if (depth === 0) setActive(false);
-    };
-    const onOver = (e: DragEvent) => {
-      if (hasFiles(e)) e.preventDefault();
-    };
-    const onDrop = (e: DragEvent) => {
-      e.preventDefault();
-      depth = 0;
-      setActive(false);
-      const files = Array.from(e.dataTransfer?.files || []);
-      if (files.length) void uploadFiles(files);
-    };
-
-    window.addEventListener('dragenter', onEnter);
-    window.addEventListener('dragleave', onLeave);
-    window.addEventListener('dragover', onOver);
-    window.addEventListener('drop', onDrop);
-    return () => {
-      window.removeEventListener('dragenter', onEnter);
-      window.removeEventListener('dragleave', onLeave);
-      window.removeEventListener('dragover', onOver);
-      window.removeEventListener('drop', onDrop);
-    };
+    return createWindowFileDropListener({
+      onActiveChange: setActive,
+      onDropFiles: (files) => void uploadFiles(files),
+    });
   }, [uploadFiles, caps.hostBridge]);
 
   if (!active) return null;
@@ -534,7 +363,7 @@ export function DragDropOverlay() {
       <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-[var(--accent)] bg-[var(--bg-surface)] px-10 py-8 text-center shadow-2xl">
         <Upload className="h-8 w-8 text-[var(--accent)]" />
         <div className="text-sm font-semibold text-[var(--text-primary)]">松开以添加附件</div>
-        <div className="text-xs text-[var(--text-muted)]">支持图片、代码与文本文件</div>
+        <div className="text-xs text-[var(--text-muted)]">支持图片、PDF、Markdown 与文本文件</div>
       </div>
     </div>
   );

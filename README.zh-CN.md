@@ -4,7 +4,7 @@
   </a>
 
   <p align="center">
-    <strong>Flintway 沙箱隔离 Web 工作台与 REST/SSE 服务 —— 极简黑白单色 React 19 工作台通过 <code>go:embed</code> 编入单个 Go 二进制，内置严格 WorkDir 隔离与 HTTP 安全中间件。</strong>
+    <strong>Flintway 极简、零破坏面浏览器问答与知识空间 —— React 19 前端通过 <code>go:embed</code> 编入单个 Go 二进制，内置全局持久 RAG 知识库、严格沙箱 Artifact 预览与纯前端离线 HTML/Markdown 导出分享。</strong>
   </p>
 
   <p align="center">
@@ -36,33 +36,39 @@
 | :--- | :--- | :--- |
 | **`flint-way/core`** | 纯 Go 多智能体内核与 SDK | [github.com/flint-way/core](https://github.com/flint-way/core) |
 | **`flint-way/cli`** | 独立纯终端 REPL 与 CLI | [github.com/flint-way/cli](https://github.com/flint-way/cli) |
-| **`flint-way/web`** | 沙箱隔离 Web 工作台（**本仓库**） | [github.com/flint-way/web](https://github.com/flint-way/web) |
+| **`flint-way/web`** | 零破坏面 Web 问答与知识空间（**本仓库**） | [github.com/flint-way/web](https://github.com/flint-way/web) |
 | **`flint-way/app`** | Wails v3 原生桌面工作站 | [github.com/flint-way/app](https://github.com/flint-way/app) |
+| **`@flint-way/utils`** | 共享前端工具包（`../utils`） | 本地同级共享包 |
 
 ---
 
 ## 工作台能力
 
-- **极简黑白单色双主题 UI**：基于 React 19、Vite 6、Tailwind CSS 4 与 Radix UI 构建的高对比黑白/银灰工作台，暗/亮双主题自洽，将全部视觉聚焦留给代码 Diff 与 Flintway Logo 的一抹暖琥珀火星。
-- **单二进制零依赖交付**：前端构建产物输出至 `internal/ui/assets/` 并经 `go:embed`（`embed.FS`）内嵌进 Go 二进制，生产部署无需 Node.js 环境。
-- **全栈 Agentic 工作台**：
-  - **对话与人机协同（HITL）**：SSE 实时流式推理、`@文件名` 引用、`/` 快捷指令、`Ctrl+Shift+P` 命令面板、L1/L2 工具审批、计划审批与结构化提问卡片。
-  - **时间旅行与 Dry-Run 预演**：暂存写操作并实时预览 Unified Diff，配合 `.flintway/verify.json` 一键提交与失败自动回滚，支持任意轮次检查点回退与分叉。
-  - **反事实轨迹回放**：在工作台内直接切换模型/提示词重跑历史 JSONL 轨迹，并对比 `DiffReplays` 分叉点与 Token/成本差异。
-  - **可观测与治理面板**：按模型分账指标、缓存命中率、工具风控权限矩阵、模型熔断路由与本地 RAG 知识库管理。
+- **零破坏面问答工具集**：仅装配安全只读与外部检索工具（`web_search` 联网搜索、带 SSRF 防护的 `web_fetch` 网页正文阅读、`search_knowledge` 知识库检索、`web_time`），彻底移除本地写文件、Shell 执行与 Git 操作。
+- **全局持久 RAG 知识库**：
+  - 在右侧工作台「知识库」标签页直接拖拽上传 PDF / Markdown / TXT 或粘贴笔记，跨所有会话共享。
+  - 仅持久化提取后的纯文本与元数据到轻量 JSON（`knowledge.json` / `FLINTWAY_KB_FILE`），不保留原始上传文件；重启自动重建内存索引。
+  - 支持 OpenAI 兼容 Embedding，未配置 Key 时自动降级离线 **TF-IDF** 检索；默认由模型按需调用 `search_knowledge`，也可在输入框开启「优先查知识库」开关强制本轮注入。
+- **多模态文档与图片输入**：支持全局拖拽与 `Ctrl+V` 粘贴截图/文件（基于 `@flint-way/utils` 提供 28×28 图片缩略图预览），内置纯 Go PDF/文本文档提取。
+- **沙箱化 Artifact 预览窗**：
+  - 右侧可折叠工作台支持按类型筛选（全部 / 网页 / 图表 / 表格 / 代码）、倒序下拉切换、一键全屏预览（`Esc` 退出）及表格 CSV / 文件下载。
+  - HTML / SVG / Mermaid 在严格 `sandbox="allow-scripts"`（不含 `allow-same-origin`）iframe 中运行；桌面端仅在产出新的可视化内容时自动展开，普通代码块不打扰。
+- **纯前端离线分享与导出**：
+  - 无需服务端快照存储，一键导出**自包含单文件 `.html` 分享页**（深浅主题切换、思考过程折叠、代码复制、打印样式）或 **Markdown（`.md`）**，支持手动隐藏思考过程与图片。
+- **单二进制与精简容器交付**：前端构建产物内嵌至 `internal/ui/assets/`（`go:embed`），提供多阶段非 root Alpine `Dockerfile`。
 
 ---
 
 ## 安全边界
 
-**Flintway Web** 在 `internal/runtime/runtime.go` 与 `internal/server/middleware.go` 中强制执行面向浏览器/远程暴露的安全隔离：
+**Flintway Web** 在 `internal/runtime/runtime.go` 与 `internal/server/middleware.go` 中以减法为核心固化安全边界：
 
 | 防护层 | 实际约束 |
 | :--- | :--- |
-| **工作区文件沙箱** | `sandbox.Unrestricted = false` —— 所有文件读写与检索严格锁死在 `WorkDir` 内，防路径穿越 |
-| **禁用 Shell 与宿主工具** | `AllowShell = false`；不注册 `sys_inspect`、`clipboard`、`open_target`、后台 Shell 任务及 `hooks.json` |
-| **默认环回监听与防重绑定** | 默认仅监听 `127.0.0.1:8080`；`WithSecurity` 中间件校验 `Host` 与 `Origin`，阻断 DNS Rebinding 与跨站调用 |
-| **公网鉴权与优雅退出** | 监听非环回地址支持 `FLINTWAY_API_TOKEN` Bearer 鉴权与 `FLINTWAY_ALLOWED_ORIGINS` 白名单，并监听 `SIGINT`/`SIGTERM` 优雅停机 |
+| **零本地副作用** | 默认 `readonly` 权限模式，不注册 `write_file` / `edit_file` / `delete_file` / `run_command` / `git_inspect`，移除 `/api/fs/*` 接口 |
+| **SSRF 防护** | `web_fetch` 默认拦截环回、链路本地及私网 IPv4/IPv6 地址（仅可信内网可通过 `HTTP_ALLOW_PRIVATE_NETWORK=1` 放开） |
+| **iframe 沙箱隔离** | Artifact 网页/SVG/Mermaid 预览严格限制为 `sandbox="allow-scripts"`，隔离主站 Cookie 与 API 权限 |
+| **默认环回监听与鉴权** | 默认监听 `127.0.0.1:8080`；`WithSecurity` 校验 `Host` 与 `Origin`，支持 `FLINTWAY_API_TOKEN` Bearer 鉴权 |
 
 ---
 
@@ -70,11 +76,12 @@
 
 ```mermaid
 flowchart LR
-    UI["浏览器前端 (React 19 + Vite 6 + Tailwind 4)"] -->|"REST + SSE (/api/*)"| SEC["WithSecurity 安全中间件 (Host / Origin / Token)"]
-    SEC --> SRV["HTTP 与 SSE 桥接层 (internal/server)"]
+    UI["浏览器前端 (React 19 + Vite 6 + @flint-way/utils)"] -->|"REST + SSE (/api/*)"| SEC["WithSecurity 安全中间件 (Host / Origin / Token)"]
+    SEC --> SRV["HTTP 与 SSE 服务 (internal/server)"]
     SRV -->|"静态资源托管"| EMB["go:embed 内嵌产物 (internal/ui)"]
-    SRV -->|"执行 / 审批 / 回放"| RT["Web 沙箱装配层 (锁死 WorkDir，禁 Shell)"]
-    RT -->|"EventBus 与 InteractionHandler"| CORE["github.com/flint-way/core"]
+    SRV -->|"持久化提取文本"| KB["knowledge.json (全局 RAG 知识库)"]
+    SRV -->|"流式对话与工具调用"| RT["零破坏面运行时 (WebSearch / WebFetch / SearchKnowledge)"]
+    RT -->|"进程内 SDK 调用"| CORE["github.com/flint-way/core"]
 ```
 
 ---
@@ -94,6 +101,18 @@ EOF
 go run ./cmd/flintway-web
 ```
 
+### Docker 部署
+
+```bash
+docker build -t flintway-web .
+docker run --rm -p 8080:8080 \
+  -e BASE_URL=https://openrouter.ai/api/v1 \
+  -e API_KEY=sk-xxx \
+  -e MODEL=your_default_model \
+  -e FLINTWAY_API_TOKEN=change-me \
+  flintway-web
+```
+
 ### 前端开发与构建
 
 ```bash
@@ -102,6 +121,8 @@ npm install
 npm run dev      # 启动 Vite 热更新（:5173，自动代理 /api 到 :8080）
 npm run build    # 类型检查并构建到 ../internal/ui/assets（供 go build 嵌入）
 ```
+
+> **关于 `@flint-way/utils`**：本地多仓库同级目录开发时，`frontend/package.json` 使用 `"@flint-way/utils": "file:../../utils"`；若在独立 CI 或仅包含 `web/` 上下文的 Docker 中构建，请改为 Git Tag 或 npm Registry 版本。
 
 ---
 
@@ -118,18 +139,17 @@ npm run build    # 类型检查并构建到 ../internal/ui/assets（供 go build
 | `PORT` | `8080` | 监听端口 |
 | `FLINTWAY_API_TOKEN` | `""` | `/api/*` Bearer 鉴权令牌 |
 | `FLINTWAY_ALLOWED_ORIGINS` | `""` | 逗号分隔的允许跨域 `Origin` 列表 |
-| `ENABLE_RAG` | `0` | 设为 `1` 时后台异步初始化本地 RAG 知识库 |
-| `HTTP_ALLOW_PRIVATE_NETWORK` | `0` | 仅限可信本地环境设为 `1` 以放开 SSRF 私网限制 |
+| `FLINTWAY_KB_FILE` | `<UserConfigDir>/flintway/knowledge.json` | 全局持久 RAG 知识库 JSON 文件路径 |
+| `RAG_FORCE_TFIDF` | `0` | 设为 `1` 时强制使用离线 TF-IDF，不请求 `/v1/embeddings` |
+| `HTTP_ALLOW_PRIVATE_NETWORK` | `0` | 仅限可信本地环境设为 `1` 以放开 `web_fetch` 访问私网地址 |
 
 ### 核心端点
 
-- `POST /api/chat/stream` · `POST /api/chat/queue` — SSE 流式对话与运行中插队引导
-- `POST /api/confirm` · `POST /api/ask` · `POST /api/plan` — 人机协同审批响应
-- `GET /api/dryrun` · `POST /api/dryrun/commit` · `POST /api/dryrun/discard` — 预演沙箱与验证提交
-- `GET /api/checkpoints` · `POST /api/checkpoints/restore` · `POST /api/checkpoints/branch` — 时间旅行检查点
-- `GET /api/replay/list` · `POST /api/replay/run` · `POST /api/replay/compare` — 反事实轨迹回放
-
-完整协议与 `/v1/models` 发现规范见 [docs/API_CALL_SPEC.md](docs/API_CALL_SPEC.md)。
+- `POST /api/chat/stream` — SSE 流式对话（支持 `message`、`attachments` 与 `use_knowledge`）
+- `POST /api/upload` — 图片与文档（PDF / MD / TXT）上传及纯文本提取
+- `GET /api/knowledge` · `POST /api/knowledge/upload` · `POST /api/knowledge/text` · `POST /api/knowledge/search` · `DELETE /api/knowledge/{id}` — 全局持久知识库管理与检索测试
+- `GET /api/sessions` · `GET /api/sessions/{id}/messages` · `GET /api/sessions/{id}/export` — 会话管理与 Markdown 导出（支持 `?hide_reasoning=1&hide_images=1`）
+- `GET /api/models` · `POST /api/models` — 模型配置与故障转移分组
 
 </details>
 
@@ -141,15 +161,17 @@ npm run build    # 类型检查并构建到 ../internal/ui/assets（供 go build
 go vet ./...
 go build ./...
 go test ./... -count=1
+cd frontend && npm run build
 ```
 
 ## 路线图
 
-- [x] 单色 React 19 工作台并通过 `go:embed` 零依赖嵌入
-- [x] 严格 `WorkDir` 沙箱 + `WithSecurity` 中间件（`Host` / `Origin` / `FLINTWAY_API_TOKEN`）
-- [x] 实时 Diff 预览、时间旅行检查点与反事实回放界面
-- [ ] 多用户工作区隔离与 OIDC 登录适配
-- [ ] Vite 分包按需加载优化首屏体积
+- [x] 零破坏面问答工具集（`web_search`、`web_fetch`、`search_knowledge`、纯 Go PDF 文本提取）
+- [x] 全局持久 RAG 知识库（纯文本 JSON 持久化 + 右侧管理面板 + 输入框优先检索开关）
+- [x] 沙箱化 Artifact 预览窗（`allow-scripts`、分类筛选、一键全屏、可视化内容桌面端自动展开）
+- [x] 基于 `@flint-way/utils` 的纯前端离线 HTML 分享页与 Markdown 导出
+- [x] 移动端响应式抽屉布局与多阶段 `Dockerfile`
+- [ ] 对话内知识库来源引用高亮与快捷提示词模板
 
 ## 参与贡献
 
