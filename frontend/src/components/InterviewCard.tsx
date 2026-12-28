@@ -224,11 +224,11 @@ export function InterviewCard() {
   };
 
   return (
-    <div className="fw-msg-in rounded-2xl border border-[var(--accent)]/40 bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-card)]">
+    <div className="fw-msg-in rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-card)]">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <MessagesSquare className="h-4 w-4 text-[var(--accent)]" />
-          <span className="text-xs font-semibold text-[var(--accent-hover)]">先问清再做</span>
+          <span className="text-xs font-semibold text-[var(--text-primary)]">先问清再做</span>
           <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 text-[10px] text-[var(--text-muted)]">
             {STAGE_LABEL[interview.stage] || interview.stage}
           </span>
@@ -260,7 +260,7 @@ export function InterviewCard() {
       </div>
 
       {interview.error && (
-        <div className="mb-3 flex items-start gap-2 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3 py-2 text-xs text-[var(--danger)]">
+        <div className="mb-3 flex items-start gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] px-3 py-2 text-xs text-[var(--text-secondary)]">
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>{interview.error}（可重试，或点右上角放弃访谈改用普通对话）</span>
         </div>

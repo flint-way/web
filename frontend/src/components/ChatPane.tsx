@@ -532,7 +532,7 @@ function UserBubble({
     <div className="fw-msg-in group w-full">
       <div className="flex w-full flex-col items-end space-y-1.5">
         {editing ? (
-          <div className="w-full space-y-2.5 rounded-2xl border border-[var(--accent)]/45 bg-[var(--bg-surface)] p-3.5 shadow-[var(--shadow-card)]">
+          <div className="w-full space-y-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 shadow-[var(--shadow-card)]">
             <textarea
               autoFocus
               rows={3}
@@ -706,11 +706,11 @@ function InlineAskUserCard() {
   };
 
   return (
-    <div className="fw-msg-in my-2 rounded-2xl border border-[var(--accent)]/40 bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-card)]">
+    <div className="fw-msg-in my-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-card)]">
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="fw-breathe-dot inline-block h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" />
-          <span className="text-xs font-semibold text-[var(--accent-hover)]">需要你的确认</span>
+          <span className="text-xs font-semibold text-[var(--text-primary)]">需要你的确认</span>
         </div>
         <span className="text-[11px] text-[var(--text-muted)]">回答后将在当前回复中继续生成</span>
       </div>
