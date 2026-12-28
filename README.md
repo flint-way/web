@@ -12,7 +12,6 @@
 
 Most web agents drag a server behind them: something to deploy, something to operate, and your keys and conversations pass through it. flint-way/web takes the other path — the [core kernel](https://github.com/flint-way/core) is compiled to WebAssembly and runs **entirely in your browser**. No backend. Drop the static files on any host, model APIs are called directly from the browser, and your data lives in local IndexedDB.
 
-![UI](docs/ui.svg)
 
 ## Sound familiar?
 
@@ -77,14 +76,13 @@ Open the page, enter your model API endpoint and key in settings (stored locally
 
 **Not for**: background operation or push after the page closes (that's the desktop app's job), multi-user team products with accounts, or heavy coding tasks needing local file/shell tools (the web toolset is deliberately read-only, zero blast radius).
 
-## Known limitations
+## TODO
 
-Stated plainly:
-
-- **wasm size**: the kernel bundles three model SDKs — about 60MB of wasm (~11MB gzipped). First load pays the download and compile; afterwards the browser cache handles it. Slimming (splitting core providers per vendor) is planned.
-- **Proactive boundary**: triggers only run while the page is open; closing it stops everything, with no background push. That's inherent to a pure-browser form.
-- **Refresh recovery**: interview cards don't auto-restore after refresh yet (progress is persisted; restore logic pending); proactive history doesn't reappear after refresh.
-- **Preview details**: inline previews have a fixed height with internal scrolling; preview cards are extracted from assistant content only.
+- [ ] Slim the wasm: split core providers per vendor and ship only the needed model SDK (currently ~60MB wasm, ~11MB gzipped)
+- [ ] Restore interview cards and proactive history after refresh
+- [ ] Adaptive preview height; preview cards from user messages too
+- [ ] UI for proactive triggers and gating config
+- [ ] Fix the missing server entry referenced by Dockerfile and start scripts
 
 ## Development
 
