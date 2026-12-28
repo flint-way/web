@@ -78,7 +78,7 @@ Open the page, enter your model API endpoint and key in settings (stored locally
 
 ## TODO
 
-- [ ] Slim the wasm: split core providers per vendor and ship only the needed model SDK (currently ~60MB wasm, ~11MB gzipped)
+- [ ] Slim the wasm further: vendor SDKs replaced by core's own thin adapters, wasm ~60MB → 42.6MB (~8.6MB gzipped); the rest is mostly Eino itself and mcp-go
 - [ ] Restore interview cards and proactive history after refresh
 - [ ] Adaptive preview height; preview cards from user messages too
 - [ ] UI for proactive triggers and gating config

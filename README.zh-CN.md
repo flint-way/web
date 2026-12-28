@@ -78,7 +78,7 @@ npm run build                  # 产物在 dist/，扔到任意静态托管即�
 
 ## TODO
 
-- [ ] wasm 瘦身：core provider 按厂商拆包，只带需要的模型 SDK（当前 wasm 约 60MB，gzip 约 11MB）
+- [ ] wasm 继续瘦身：三家厂商 SDK 已换成 core 自研薄适配层，wasm 约 60MB → 42.6MB（gzip 约 8.6MB）；剩余大头是 Eino 本体与 mcp-go
 - [ ] 刷新后恢复反问卡片与主动消息历史
 - [ ] 预览高度自适应，用户消息也能生成预览卡片
 - [ ] 主动唤醒的触发器/门控配置 UI
