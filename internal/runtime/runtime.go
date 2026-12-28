@@ -2,15 +2,15 @@ package runtime
 
 import (
 	"context"
-	"os"
+	"errors"
+	"net/http"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	agent2 "github.com/flint-way/core/agent"
-	"github.com/flint-way/core/tool"
-
-	"github.com/charmbracelet/log"
-	"github.com/joho/godotenv"
+	"github.com/flint-way/core/memory"
 )
 
 const defaultWebSystemPrompt = `你是 Flintway Web 智能问答与知识助手。
@@ -37,71 +37,97 @@ func DefaultOptions() Options {
 	}
 }
 
-func NewAgent(ctx context.Context, opts Options) (*agent2.Agent, error) {
-	_ = godotenv.Load()
+// WebRuntimeSettings 表示浏览器 Wasm 运行时可配置的外部工具与 RAG 选项。
+type WebRuntimeSettings struct {
+	SearchAPIURL     string `json:"search_api_url"`
+	WebFetchProxyURL string `json:"web_fetch_proxy_url"`
+	RAGForceTFIDF    bool   `json:"rag_force_tfidf"`
+}
 
-	ag := agent2.NewAgent()
-	ag.Profile = "web"
-	_ = ag.SetPermissionMode("readonly")
+var (
+	webSettingsMu sync.RWMutex
+	webSettings   WebRuntimeSettings
+)
 
-	allowPrivateNet := strings.TrimSpace(os.Getenv("HTTP_ALLOW_PRIVATE_NETWORK")) == "1"
-	if err := ag.EnableModelStore(""); err != nil {
-		log.Warn("模型持久化配置加载失败，将仅使用环境变量模型配置", "err", err)
+// SetWebToolSettings 线程安全地更新运行时 Web 工具与 RAG 配置。
+func SetWebToolSettings(s WebRuntimeSettings) WebRuntimeSettings {
+	clean := WebRuntimeSettings{
+		SearchAPIURL:     strings.TrimSpace(s.SearchAPIURL),
+		WebFetchProxyURL: strings.TrimSpace(s.WebFetchProxyURL),
+		RAGForceTFIDF:    s.RAGForceTFIDF,
 	}
-	if opts.WorkDir != "" {
-		ag.WorkDir = opts.WorkDir
-	}
-	if strings.TrimSpace(os.Getenv("SYSTEM_PROMPT")) == "" {
-		_ = ag.SetSystemPrompt(defaultWebSystemPrompt)
-	}
+	webSettingsMu.Lock()
+	webSettings = clean
+	webSettingsMu.Unlock()
+	return clean
+}
 
-	toolsCfg := LoadToolsConfig(ag.WorkDir, os.Getenv("TOOLS_CONFIG"))
-	if opts.EnableMemory {
-		if err := ag.EnableMemorySupport(""); err != nil {
-			log.Warn("记忆功能初始化失败，将以无记忆模式运行", "err", err)
-		}
+// GetWebToolSettings 返回当前运行时 Web 工具与 RAG 配置副本。
+func GetWebToolSettings() WebRuntimeSettings {
+	webSettingsMu.RLock()
+	defer webSettingsMu.RUnlock()
+	return webSettings
+}
+
+// SyncRAGEmbedder 根据当前 Agent 生效模型端点与 forceTFIDF 配置同步 RAGStore.Embedder。
+func SyncRAGEmbedder(ag *agent2.Agent, forceTFIDF bool) {
+	if ag == nil {
+		return
 	}
-	// 默认初始化内存 RAGStore（无 Embedding Key 时自动降级为离线 TF-IDF），供全局持久知识库实时增量索引与检索。
 	if ag.RAGStore == nil {
-		embedder := agent2.NewOpenAIEmbeddingService(ag.BaseUrl, ag.ApiKey)
-		store := agent2.NewRAGStore(embedder)
-		if strings.TrimSpace(os.Getenv("RAG_FORCE_TFIDF")) == "1" {
-			store.UseTFIDF = true
-		}
-		ag.RAGStore = store
+		ag.RAGStore = memory.NewRAGStore(nil)
 	}
-	if opts.EnableRAG || strings.TrimSpace(os.Getenv("ENABLE_RAG")) == "1" {
-		go func() {
-			ragCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-			defer cancel()
-			if err := ag.EnableRAGSupport(ragCtx, ""); err != nil {
-				log.Warn("RAG 后台异步初始化失败，将以无目录知识库模式运行", "err", err)
-			}
-		}()
+	ag.RAGStore.UseTFIDF = forceTFIDF
+	baseURL := strings.TrimRight(strings.TrimSpace(ag.BaseUrl), "/")
+	apiKey := strings.TrimSpace(ag.ApiKey)
+	if baseURL == "" {
+		ag.RAGStore.Embedder = nil
+		return
 	}
+	ag.RAGStore.Embedder = &memory.OpenAIEmbeddingService{
+		BaseURL: baseURL,
+		APIKey:  apiKey,
+		Model:   "text-embedding-3-small",
+		Client:  &http.Client{Timeout: 30 * time.Second},
+	}
+}
 
-	// 零破坏面问答工具集：仅装配只读与外部检索能力，彻底移除本地写文件、Shell 与 Git 工具。
-	safeWebTools := []tool.Tool{
-		&WebTimeTool{},
-		&WebSearchTool{},
-		&WebFetchTool{AllowPrivateNetwork: allowPrivateNet},
-		&WebKnowledgeSearchTool{Agent: ag},
-		agent2.NewUpdateStepsTool(ag),
-		agent2.NewTodoWriteTool(ag),
-		agent2.NewAskUserTool(ag),
+// IsRAGEmbeddingActive 判断当前知识库是否处于有效向量检索模式（Embedder 非空、未强制 TF-IDF 且 BaseURL 非空）。
+func IsRAGEmbeddingActive(store *memory.RAGStore) bool {
+	if store == nil || store.UseTFIDF || store.Embedder == nil {
+		return false
 	}
-	for _, t := range safeWebTools {
-		if toolsCfg.IsDisabled(t.Definition().Name) {
-			continue
-		}
-		_ = ag.Register(t)
+	if emb, ok := store.Embedder.(*memory.OpenAIEmbeddingService); ok {
+		return emb != nil && strings.TrimSpace(emb.BaseURL) != ""
 	}
-	if toolsCfg.Risky != nil {
-		ag.SetRiskyTools(*toolsCfg.Risky)
-	}
+	return true
+}
 
-	ag.EnableSkills()
-	ag.EnableExperiences("", ag.WorkDir)
-	ag.EnableModelFailover(60 * time.Second)
-	return ag, nil
+// IsWasmNetworkOrCORSError 判断错误是否属于浏览器 fetch / CORS / *url.Error 网络层异常。
+func IsWasmNetworkOrCORSError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return true
+	}
+	low := strings.ToLower(err.Error())
+	for _, kw := range []string{
+		"failed to fetch",
+		"fetch() failed",
+		"networkerror",
+		"load failed",
+		"cors",
+		"access-control-allow-origin",
+		"typeerror:",
+	} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
 }

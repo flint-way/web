@@ -323,6 +323,12 @@ export interface UserSettings {
   defaultPerm?: PermissionMode;
 }
 
+export interface WebRuntimeSettings {
+  search_api_url: string;
+  web_fetch_proxy_url: string;
+  rag_force_tfidf: boolean;
+}
+
 export interface TaskHistoryItem {
   name: string;
   at: string;

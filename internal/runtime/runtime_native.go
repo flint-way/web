@@ -1,0 +1,85 @@
+//go:build !js || !wasm
+
+package runtime
+
+import (
+	"context"
+	"os"
+	"strings"
+	"time"
+
+	agent2 "github.com/flint-way/core/agent"
+	"github.com/flint-way/core/tool"
+
+	"github.com/charmbracelet/log"
+	"github.com/joho/godotenv"
+)
+
+func NewAgent(ctx context.Context, opts Options) (*agent2.Agent, error) {
+	_ = godotenv.Load()
+
+	ag := agent2.NewAgent()
+	ag.Profile = "web"
+	_ = ag.SetPermissionMode("readonly")
+
+	allowPrivateNet := strings.TrimSpace(os.Getenv("HTTP_ALLOW_PRIVATE_NETWORK")) == "1"
+	if err := ag.EnableModelStore(""); err != nil {
+		log.Warn("模型持久化配置加载失败，将仅使用环境变量模型配置", "err", err)
+	}
+	if opts.WorkDir != "" {
+		ag.WorkDir = opts.WorkDir
+	}
+	if strings.TrimSpace(os.Getenv("SYSTEM_PROMPT")) == "" {
+		_ = ag.SetSystemPrompt(defaultWebSystemPrompt)
+	}
+
+	toolsCfg := LoadToolsConfig(ag.WorkDir, os.Getenv("TOOLS_CONFIG"))
+	if opts.EnableMemory {
+		if err := ag.EnableMemorySupport(""); err != nil {
+			log.Warn("记忆功能初始化失败，将以无记忆模式运行", "err", err)
+		}
+	}
+	// 默认初始化内存 RAGStore（无 Embedding Key 时自动降级为离线 TF-IDF），供全局持久知识库实时增量索引与检索。
+	if ag.RAGStore == nil {
+		embedder := agent2.NewOpenAIEmbeddingService(ag.BaseUrl, ag.ApiKey)
+		store := agent2.NewRAGStore(embedder)
+		if strings.TrimSpace(os.Getenv("RAG_FORCE_TFIDF")) == "1" {
+			store.UseTFIDF = true
+		}
+		ag.RAGStore = store
+	}
+	if opts.EnableRAG || strings.TrimSpace(os.Getenv("ENABLE_RAG")) == "1" {
+		go func() {
+			ragCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			if err := ag.EnableRAGSupport(ragCtx, ""); err != nil {
+				log.Warn("RAG 后台异步初始化失败，将以无目录知识库模式运行", "err", err)
+			}
+		}()
+	}
+
+	// 零破坏面问答工具集：仅装配只读与外部检索能力，彻底移除本地写文件、Shell 与 Git 工具。
+	safeWebTools := []tool.Tool{
+		&WebTimeTool{},
+		&WebSearchTool{},
+		&WebFetchTool{AllowPrivateNetwork: allowPrivateNet},
+		&WebKnowledgeSearchTool{Agent: ag},
+		agent2.NewUpdateStepsTool(ag),
+		agent2.NewTodoWriteTool(ag),
+		agent2.NewAskUserTool(ag),
+	}
+	for _, t := range safeWebTools {
+		if toolsCfg.IsDisabled(t.Definition().Name) {
+			continue
+		}
+		_ = ag.Register(t)
+	}
+	if toolsCfg.Risky != nil {
+		ag.SetRiskyTools(*toolsCfg.Risky)
+	}
+
+	ag.EnableSkills()
+	ag.EnableExperiences("", ag.WorkDir)
+	ag.EnableModelFailover(60 * time.Second)
+	return ag, nil
+}

@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { extractToolFileTarget, toolBrief } from '@/lib/utils';
-import { describeDryRunPhase, mapHistoryMessages, readStoredJSON } from './helpers';
+import { mapHistoryMessages, readStoredJSON } from './helpers';
 import { useUIStore } from './uiStore';
 import { useWorkbenchStore } from './workbenchStore';
 import type {
@@ -12,7 +12,6 @@ import type {
   Attachment,
   ChatEntry,
   ConfirmPayload,
-  CostEventData,
   DryRunEventData,
   LiveStep,
   MetricsData,
@@ -75,26 +74,16 @@ export interface ChatContextValue {
 const ChatContext = createContext<ChatContextValue | null>(null);
 
 export function ChatProvider({ children }: { children: React.ReactNode }) {
-  const { insertIntoComposer, restoreToComposer, setActiveView } = useUIStore();
+  const { restoreToComposer, setActiveView } = useUIStore();
   const {
     caps,
     callNative,
-    hostAvailableRef,
-    workdir,
     currentSessionId,
     currentModel,
     loadSessions,
-    loadChanges,
-    loadFileTree,
-    loadWorkspaceFiles,
-    changeWorkspace,
-    refreshMetrics,
     setMetrics,
     setContextTokens,
     setMaxContextTokens,
-    setPermissionModeState,
-    setFastL1Granted,
-    setSessionAllowed,
     registerChatBridge,
   } = useWorkbenchStore();
 
@@ -224,8 +213,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       clearLiveSteps: () => setLiveSteps([]),
       isBusy: () => streamsRef.current.has(currentSessionIdRef.current || '__default__'),
       stopStreaming: () => {
-        const key = currentSessionIdRef.current || '__default__';
+        const sid = currentSessionIdRef.current;
+        const key = sid || '__default__';
+        followUpQueuesRef.current.delete(key);
         streamsRef.current.get(key)?.abort.abort();
+        void api.stopChatStream(sid || undefined);
       },
       getEntryCount: () => entriesRef.current.length,
       loadMessages: loadSessionMessages,
@@ -349,9 +341,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const stopStreaming = useCallback(() => {
-    const key = currentSessionIdRef.current || '__default__';
+    const sid = currentSessionIdRef.current;
+    const key = sid || '__default__';
     followUpQueuesRef.current.delete(key);
     streamsRef.current.get(key)?.abort.abort();
+    void api.stopChatStream(sid || undefined);
   }, []);
 
   const dispatchSend = useCallback(
@@ -582,11 +576,6 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               setLiveSteps(payload.steps as LiveStep[]);
             }
             break;
-          case 'fs_changed':
-            void loadChanges();
-            void loadFileTree();
-            void loadWorkspaceFiles();
-            break;
           case 'injected': {
             const msg = typeof payload.message === 'string' ? payload.message : '';
             const injAtts = (payload.attachments as Attachment[]) || [];
@@ -637,47 +626,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             ]);
             break;
           }
-          case 'confirm': {
-            const cp = payload as unknown as ConfirmPayload;
-            if (cp.permission_mode) setPermissionModeState(cp.permission_mode);
-            if (typeof cp.fast_l1_granted === 'boolean') setFastL1Granted(cp.fast_l1_granted);
-            setPendingConfirm(cp);
-            if (hostAvailableRef.current) {
-              void api.nativeCall('tray.status', { tooltip: `Flintway · 等待审批 (${cp.name})` });
-              if (document.hidden || !document.hasFocus()) {
-                void api.nativeCall('notify.send', {
-                  title: 'Flintway 需要你的审批',
-                  body: `工具 ${cp.name} 等待确认执行`,
-                });
-              }
-            }
-            break;
-          }
           case 'ask_user': {
             const askPayload = payload as unknown as AskUserPayload;
             state.pendingAsk = askPayload;
             if ((currentSessionIdRef.current || '__default__') === streamKey) {
               setPendingAsk(askPayload);
             }
-            if (hostAvailableRef.current && (document.hidden || !document.hasFocus())) {
-              void api.nativeCall('notify.send', {
-                title: 'Flintway 向你提问',
-                body: '请回到窗口选择或输入回答',
-              });
-            }
             break;
           }
-          case 'plan':
-            if (payload.phase === 'approval_required' && payload.plan_id) {
-              setPendingPlan(payload as unknown as PlanApprovalPayload);
-              if (hostAvailableRef.current && (document.hidden || !document.hasFocus())) {
-                void api.nativeCall('notify.send', {
-                  title: 'Flintway 规划待审批',
-                  body: '请确认实施计划后继续执行',
-                });
-              }
-            }
-            break;
           case 'metrics':
             if ((currentSessionIdRef.current || '__default__') === streamKey) {
               setMetrics(payload as unknown as MetricsData);
@@ -696,72 +652,60 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               error: String(payload.error || '执行出错'),
               finishedAt: Date.now(),
             }));
-            if (hostAvailableRef.current) {
-              void api.nativeCall('tray.status', { tooltip: 'Flintway' });
-            }
             break;
           case 'done':
             updateTurn(activeTurnId, (t) => ({
               ...t,
-              status: t.status === 'error' ? 'error' : 'done',
+              status: payload.aborted
+                ? 'aborted'
+                : t.status === 'error'
+                ? 'error'
+                : 'done',
               finishedAt: Date.now(),
             }));
-            if (hostAvailableRef.current) {
-              void api.nativeCall('tray.status', { tooltip: 'Flintway' });
-              if (document.hidden || !document.hasFocus()) {
-                void api.nativeCall('notify.send', {
-                  title: 'Flintway 任务已完成',
-                  body: '点击查看执行结果',
-                });
-              }
-            }
             break;
         }
       };
 
       try {
-        const res = await fetch('/api/chat/stream', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        const res = await api.streamChat(
+          {
             message: text,
             attachments: atts,
             use_knowledge: useKnowledge,
             session_id: streamSid || undefined,
-          }),
-          signal: ctrl.signal,
-        });
-        if (!res.ok) {
-          throw new Error((await res.text()) || `HTTP ${res.status}`);
+          },
+          dispatchEvent
+        );
+        if (ctrl.signal.aborted || res.aborted) {
+          followUpQueuesRef.current.delete(streamKey);
+          updateTurn(activeTurnId, (t) => ({
+            ...t,
+            status: 'aborted',
+            finishedAt: t.finishedAt || Date.now(),
+          }));
+        } else if (!res.ok) {
+          followUpQueuesRef.current.delete(streamKey);
+          updateTurn(activeTurnId, (t) =>
+            t.status === 'error'
+              ? t
+              : {
+                  ...t,
+                  status: 'error',
+                  error: res.error || '执行出错',
+                  finishedAt: t.finishedAt || Date.now(),
+                }
+          );
+        } else {
+          updateTurn(activeTurnId, (t) => ({
+            ...t,
+            status: t.status === 'streaming' ? 'done' : t.status,
+            finishedAt: t.finishedAt || Date.now(),
+          }));
         }
-        const reader = res.body?.getReader();
-        if (!reader) throw new Error('浏览器不支持流式响应');
-        const decoder = new TextDecoder('utf-8');
-        let buf = '';
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          const blocks = buf.split('\n\n');
-          buf = blocks.pop() || '';
-          for (const block of blocks) {
-            let eventName = 'message';
-            const dataLines: string[] = [];
-            for (const line of block.split('\n')) {
-              if (line.startsWith('event:')) eventName = line.slice(6).trim();
-              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
-            }
-            if (dataLines.length > 0) dispatchEvent(eventName, dataLines.join('\n'));
-          }
-        }
-        updateTurn(activeTurnId, (t) => ({
-          ...t,
-          status: t.status === 'streaming' ? 'done' : t.status,
-          finishedAt: t.finishedAt || Date.now(),
-        }));
       } catch (e) {
         const err = e as Error;
-        if (err.name === 'AbortError') {
+        if (err.name === 'AbortError' || ctrl.signal.aborted) {
           followUpQueuesRef.current.delete(streamKey);
           updateTurn(activeTurnId, (t) => ({ ...t, status: 'aborted', finishedAt: Date.now() }));
         } else {
@@ -808,18 +752,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     [
       attachments,
       currentModel,
-      hostAvailableRef,
-      loadChanges,
-      loadFileTree,
       loadSessions,
-      loadWorkspaceFiles,
       persistMasterMode,
       setActiveView,
       setContextTokens,
-      setFastL1Granted,
       setMaxContextTokens,
       setMetrics,
-      setPermissionModeState,
       syncStreamingIds,
       updateEntries,
       useKnowledge,
@@ -833,43 +771,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   );
 
   const submitConfirm = useCallback(
-    async (approved: boolean, alwaysAllow = false, fastAllow = false, reason = '') => {
-      if (!pendingConfirm) return;
-      const toolName = pendingConfirm.name;
-      const confirmId = pendingConfirm.confirm_id;
+    async (_approved: boolean, _alwaysAllow = false, _fastAllow = false, _reason = '') => {
       setPendingConfirm(null);
-      try {
-        const res = await api.submitConfirm({
-          confirm_id: confirmId,
-          approved,
-          reason,
-          always_allow: alwaysAllow,
-          fast_allow: fastAllow,
-        });
-        if (res.session_allowed) setSessionAllowed(res.session_allowed);
-        if (typeof res.fast_l1_granted === 'boolean') {
-          setFastL1Granted(res.fast_l1_granted);
-          if (res.fast_l1_applied) toast.success('已放行本会话全部非高危操作');
-        }
-        setApprovalHistory((prev) => {
-          const next: ApprovalRecord[] = [
-            {
-              tool: toolName || '未命名工具',
-              approved,
-              always: alwaysAllow || fastAllow,
-              reason,
-              at: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
-            },
-            ...prev,
-          ].slice(0, 12);
-          localStorage.setItem('flintway_approvals', JSON.stringify(next));
-          return next;
-        });
-      } catch (e) {
-        toast.error('审批提交失败: ' + (e as Error).message);
-      }
     },
-    [pendingConfirm, setFastL1Granted, setSessionAllowed]
+    []
   );
 
   const submitAsk = useCallback(
@@ -895,110 +800,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   );
 
   const submitPlan = useCallback(
-    async (approved: boolean, feedback: string) => {
-      if (!pendingPlan) return;
-      const planId = pendingPlan.plan_id;
+    async (_approved: boolean, _feedback: string) => {
       setPendingPlan(null);
-      try {
-        await api.submitPlanApproval(planId, approved, feedback);
-      } catch (e) {
-        toast.error('提交规划审批失败: ' + (e as Error).message);
-      }
     },
-    [pendingPlan]
+    []
   );
-
-  const workdirRef = useRef(workdir);
-  workdirRef.current = workdir;
-  useEffect(() => {
-    const es = new EventSource('/api/native/events');
-    es.addEventListener('fs_changed', () => {
-      void loadChanges();
-      void loadFileTree();
-      void loadWorkspaceFiles();
-    });
-    es.addEventListener('dryrun', (ev) => {
-      try {
-        const payload = JSON.parse((ev as MessageEvent).data || '{}') as DryRunEventData;
-        setLastDryRun(payload);
-        const notice: ChatEntry = {
-          kind: 'dryrun',
-          data: {
-            id: `dr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            event: payload,
-            at: Date.now(),
-          },
-        };
-        updateEntries((prev) => [...prev, notice]);
-        if (payload.phase === 'committing' || payload.phase === 'staged') {
-          toast.message('预演：' + describeDryRunPhase(payload));
-        } else if (payload.phase === 'committed' || (payload.phase === 'verify' && payload.verify?.ok)) {
-          toast.success('预演提交已通过验证并写入');
-        } else if (payload.phase === 'rollback') {
-          toast.error(
-            `预演提交验证失败，已回滚 ${payload.rollback_details?.length ?? 0} 个文件` +
-              (payload.rollback_errors?.length ? `（${payload.rollback_errors.length} 项回滚出错）` : '')
-          );
-        } else if (payload.phase === 'verify' && !payload.verify?.ok) {
-          toast.warning(
-            '预演提交验证失败：' +
-              (payload.verify?.err || payload.verify?.output?.slice(0, 120) || 'exit ' + payload.verify?.exit_code)
-          );
-        }
-        void loadChanges();
-        void loadFileTree();
-      } catch {
-        // ignore
-      }
-    });
-    es.addEventListener('cost', (ev) => {
-      try {
-        const c = JSON.parse((ev as MessageEvent).data || '{}') as CostEventData;
-        if (c.phase === 'soft_limit') {
-          toast.warning(`成本提醒：会话已用 $${c.session_cost.toFixed(4)}，超过软限 $${(c.soft_limit || 0).toFixed(4)}`);
-        } else if (c.phase === 'hard_limit') {
-          toast.error(`成本硬限：会话已用 $${c.session_cost.toFixed(4)} ≥ $${(c.hard_limit || 0).toFixed(4)}，下一轮将被拒绝`);
-        } else if (c.phase === 'per_run') {
-          toast.error(`本次 Run 成本超限：$${c.run_cost.toFixed(4)} ≥ $${(c.per_run_limit || 0).toFixed(4)}`);
-        }
-        if (c.unmapped) {
-          toast.warning(`模型 ${c.model ?? ''} 无价目，成本按 0 计；请在 ~/.flintway/pricing.json 添加`);
-        }
-        void refreshMetrics();
-      } catch {
-        // ignore
-      }
-    });
-    es.addEventListener('file_drop', (ev) => {
-      try {
-        const data = JSON.parse((ev as MessageEvent).data || '{}') as {
-          paths?: string[];
-          is_dir?: boolean;
-        };
-        const paths = data.paths || [];
-        if (!paths.length) return;
-        if (data.is_dir && paths.length === 1) {
-          void changeWorkspace(paths[0]);
-          return;
-        }
-        const wd = workdirRef.current.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-        const refs = paths
-          .map((p) => {
-            const norm = p.replace(/\\/g, '/');
-            if (wd && norm.toLowerCase().startsWith(wd + '/')) {
-              return `@${norm.slice(wd.length + 1)}`;
-            }
-            return `@${norm}`;
-          })
-          .join(' ');
-        insertIntoComposer(refs + ' ');
-        toast.success(`已零拷贝引用 ${paths.length} 个本地路径`);
-      } catch {
-        // ignore
-      }
-    });
-    return () => es.close();
-  }, [loadChanges, loadFileTree, loadWorkspaceFiles, changeWorkspace, insertIntoComposer, refreshMetrics]);
 
   const value = useMemo<ChatContextValue>(
     () => ({

@@ -1,7 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertCircle, Loader2, RotateCw } from 'lucide-react';
 import { Toaster } from 'sonner';
 import { extractArtifactsFromContent } from '@flint-way/utils';
+import { wasmBridge, type WasmStatusSnapshot } from '@/lib/wasmBridge';
 import { FlintwayProvider, useFlintway } from '@/store/useFlintwayStore';
+import { FlintLogo } from '@/components/FlintLogo';
 import { Titlebar } from '@/components/Titlebar';
 import { LeftSidebar } from '@/components/LeftSidebar';
 import { ChatPane } from '@/components/ChatPane';
@@ -15,6 +18,19 @@ import {
 } from '@/components/Modals';
 
 const VISUAL_KINDS = new Set(['html', 'svg', 'mermaid']);
+
+function syncInitialTheme() {
+  if (typeof window === 'undefined') return;
+  const saved = localStorage.getItem('flintway_theme');
+  const resolved =
+    saved === 'light' || saved === 'dark'
+      ? saved
+      : window.matchMedia?.('(prefers-color-scheme: light)').matches
+      ? 'light'
+      : 'dark';
+  document.documentElement.setAttribute('data-theme', resolved);
+  document.documentElement.classList.toggle('dark', resolved === 'dark');
+}
 
 function WorkspaceShell() {
   const { theme, entries, currentSessionId, openWorkbenchTab } = useFlintway();
@@ -78,6 +94,61 @@ function WorkspaceShell() {
 }
 
 export default function App() {
+  const [wasmState, setWasmState] = useState<WasmStatusSnapshot>(() => wasmBridge.getStatus());
+
+  useEffect(() => {
+    syncInitialTheme();
+    const unsub = wasmBridge.subscribeStatus(setWasmState);
+    void wasmBridge.ready().catch(() => {});
+    return unsub;
+  }, []);
+
+  if (wasmState.status === 'error') {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-[var(--bg-base)] px-4 text-[var(--text-primary)]">
+        <div className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-card)]">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--danger)]/12 text-[var(--danger)]">
+              <AlertCircle className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                WebAssembly 运行时初始化失败
+              </h2>
+              <p className="break-words text-xs leading-relaxed text-[var(--text-secondary)]">
+                {wasmState.error || '无法加载或初始化 flintway.wasm，请检查静态资源或浏览器 WebAssembly 支持。'}
+              </p>
+            </div>
+          </div>
+          <div className="mt-5 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => void wasmBridge.retry().catch(() => {})}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-fg)] shadow-xs transition-colors hover:bg-[var(--accent-hover)] cursor-pointer"
+            >
+              <RotateCw className="h-3.5 w-3.5" />
+              <span>重试加载</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (wasmState.status !== 'ready') {
+    return (
+      <div className="flex h-screen w-screen flex-col items-center justify-center gap-4 bg-[var(--bg-base)] px-4 text-[var(--text-primary)]">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs">
+          <FlintLogo className="h-7 w-7" active />
+        </div>
+        <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+          <span>正在加载 Flintway WebAssembly 核心引擎与本地知识库…</span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <FlintwayProvider>
       <WorkspaceShell />

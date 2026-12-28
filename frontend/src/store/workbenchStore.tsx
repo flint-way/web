@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
+import { wasmBridge } from '@/lib/wasmBridge';
 import { computeCaps, readStoredJSON } from './helpers';
 import { useUIStore } from './uiStore';
 import type {
@@ -551,35 +552,19 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let alive = true;
     (async () => {
+      try {
+        await wasmBridge.ready();
+      } catch {
+        return;
+      }
+      if (!alive) return;
       const [, , curSid] = await Promise.all([
         refreshMeta(),
         loadTools(),
         loadSessions(),
         loadModels(),
-        loadProjects(),
-        loadWorkspaceFiles(),
-        loadChanges(),
-        loadFileTree(),
       ]);
       if (!alive) return;
-      let ok = await api.nativePing();
-      if (!ok) {
-        await new Promise((r) => setTimeout(r, 250));
-        ok = await api.nativePing();
-      }
-      if (!alive) return;
-      setHostAvailable(ok);
-      if (ok) {
-        try {
-          const st = await api.nativeCall('window.state');
-          if (st?.ok) {
-            setWindowMaximized(Boolean(st.maximized));
-            setWindowPinned(Boolean(st.pinned));
-          }
-        } catch {
-          // ignore
-        }
-      }
       if (curSid) {
         await chatBridgeRef.current?.loadMessages(curSid);
       }
@@ -592,10 +577,6 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     loadTools,
     loadSessions,
     loadModels,
-    loadProjects,
-    loadWorkspaceFiles,
-    loadChanges,
-    loadFileTree,
   ]);
 
   const currentSessionTitle = useMemo(() => {

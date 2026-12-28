@@ -2,6 +2,8 @@ module github.com/flint-way/web
 
 go 1.27.3
 
+replace github.com/flint-way/core => ../core
+
 require (
 	github.com/charmbracelet/log v1.0.0
 	github.com/flint-way/core v0.0.0-20261225060215-93562fabd5b3
