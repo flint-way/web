@@ -33,7 +33,8 @@ function syncInitialTheme() {
 }
 
 function WorkspaceShell() {
-  const { theme, entries, currentSessionId, openWorkbenchTab } = useFlintway();
+  const { theme, entries, currentSessionId, openWorkbenchTab, interview, pendingConfirm, pendingPlan } =
+    useFlintway();
   const seenVisualIdsRef = useRef<Set<string>>(new Set());
   const lastSessionRef = useRef<string>('');
 
@@ -70,7 +71,9 @@ function WorkspaceShell() {
     }
   }, [entries, currentSessionId, openWorkbenchTab]);
 
-  const hasMessages = entries.some((e) => e.kind === 'user' || e.kind === 'assistant');
+  const hasMessages =
+    entries.some((e) => e.kind === 'user' || e.kind === 'assistant' || e.kind === 'proactive') ||
+    Boolean(interview || pendingConfirm || pendingPlan);
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-base)] text-[var(--text-primary)]">

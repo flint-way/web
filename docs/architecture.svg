@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 820" font-family="Inter, system-ui, sans-serif">
+<rect width="1280" height="820" fill="#09090b"/>
+<circle cx="240" cy="120" r="260" fill="#f59e0b" opacity="0.07"/>
+<text x="60" y="62" font-size="30" font-weight="700" fill="#f4f4f5">Everything runs in your browser</text>
+<text x="60" y="92" font-size="15" fill="#a1a1aa">No backend — the core kernel compiled to WebAssembly, deploy as static files</text>
+<rect x="60" y="110" width="1160" height="120" rx="14" fill="#111115" stroke="#27272a"/>
+<text x="84" y="144" font-size="17" font-weight="600" fill="#f59e0b">React UI (chat · option cards · plan checklist · preview pane)</text>
+<text x="84" y="174" font-size="14.5" fill="#d4d4d8">Interview cards / implementation plans / proactive messages / approvals</text>
+<text x="84" y="198" font-size="14.5" fill="#d4d4d8">Sandboxed Markdown &amp; HTML preview · light &amp; dark</text>
+<rect x="60" y="290" width="1160" height="90" rx="14" fill="#111115" stroke="#27272a"/>
+<text x="84" y="324" font-size="17" font-weight="600" fill="#f59e0b">wasm Bridge (JS ↔ Go RPC)</text>
+<text x="84" y="354" font-size="14.5" fill="#d4d4d8">Transport-agnostic internal/interaction layer; server mode is only a fallback</text>
+<rect x="60" y="440" width="1160" height="170" rx="14" fill="#111115" stroke="#27272a"/>
+<text x="84" y="474" font-size="17" font-weight="600" fill="#f59e0b">flint-way/core kernel (compiled into wasm)</text>
+<rect x="84" y="492" width="548" height="48" rx="10" fill="#18181b" stroke="#27272a"/>
+<text x="100" y="513" font-size="14.5" font-weight="600" fill="#f4f4f5">interview — questioning persona</text>
+<text x="100" y="531" font-size="12.5" fill="#a1a1aa">Decision points → follow-ups → brief → plan</text>
+<rect x="656" y="492" width="548" height="48" rx="10" fill="#18181b" stroke="#27272a"/>
+<text x="672" y="513" font-size="14.5" font-weight="600" fill="#f4f4f5">proactive wake-ups</text>
+<text x="672" y="531" font-size="12.5" fill="#a1a1aa">Triggers + disturbance gating, page-open only</text>
+<rect x="84" y="548" width="548" height="48" rx="10" fill="#18181b" stroke="#27272a"/>
+<text x="100" y="569" font-size="14.5" font-weight="600" fill="#f4f4f5">agent runtime</text>
+<text x="100" y="587" font-size="12.5" fill="#a1a1aa">Preemption · stop/steer · tool approvals</text>
+<rect x="656" y="548" width="548" height="48" rx="10" fill="#18181b" stroke="#27272a"/>
+<text x="672" y="569" font-size="14.5" font-weight="600" fill="#f4f4f5">provider drivers</text>
+<text x="672" y="587" font-size="12.5" fill="#a1a1aa">Native OpenAI / Anthropic / Gemini</text>
+<path d="M640 230 V282" stroke="#f59e0b" stroke-width="2.5"/><path d="M632 276 L640 288 L648 276" fill="#f59e0b"/>
+<path d="M640 380 V432" stroke="#f59e0b" stroke-width="2.5"/><path d="M632 426 L640 438 L648 426" fill="#f59e0b"/>
+<path d="M640 610 V660" stroke="#f59e0b" stroke-width="2.5"/><path d="M632 654 L640 666 L648 654" fill="#f59e0b"/>
+<rect x="60" y="668" width="370" height="96" rx="14" fill="#111115" stroke="#27272a"/>
+<text x="82" y="704" font-size="16" font-weight="600" fill="#f4f4f5">Model APIs</text>
+<text x="82" y="732" font-size="13.5" fill="#a1a1aa">Direct from browser, key stays local</text>
+<rect x="455" y="668" width="370" height="96" rx="14" fill="#111115" stroke="#27272a"/>
+<text x="477" y="704" font-size="16" font-weight="600" fill="#f4f4f5">IndexedDB</text>
+<text x="477" y="732" font-size="13.5" fill="#a1a1aa">Sessions &amp; proactive persistence</text>
+<rect x="850" y="668" width="370" height="96" rx="14" fill="#111115" stroke="#27272a"/>
+<text x="872" y="704" font-size="16" font-weight="600" fill="#f4f4f5">Static hosting</text>
+<text x="872" y="732" font-size="13.5" fill="#a1a1aa">Any static file server / CDN</text>
+</svg>

@@ -5,9 +5,6 @@ import {
   Copy,
   Download,
   Eye,
-  FileText,
-  GitBranch,
-  Globe,
   Maximize2,
   Minimize2,
   Sparkles,
@@ -25,6 +22,7 @@ import {
 } from '@flint-way/utils';
 import { useFlintway } from '@/store/useFlintwayStore';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
+import { PreviewKindIcon, SandboxedPreviewFrame } from '@/components/PreviewCard';
 import { cn } from '@/lib/utils';
 
 type FilterGroup = 'all' | 'web' | 'diagram' | 'table' | 'code';
@@ -45,41 +43,8 @@ function matchFilter(kind: ArtifactKind, group: FilterGroup): boolean {
   return kind === 'code' || kind === 'markdown';
 }
 
-function buildMermaidSrcDoc(code: string, dark: boolean): string {
-  const safeCode = JSON.stringify(code);
-  const bg = dark ? '#111110' : '#faf9f6';
-  const fg = dark ? '#f6f5f0' : '#1c1917';
-  const theme = dark ? 'dark' : 'default';
-  return `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8" />
-<style>
-  body { margin: 0; padding: 16px; background: ${bg}; color: ${fg}; font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; min-height: calc(100vh - 32px); }
-  #err { font-size: 12px; color: #ef4444; white-space: pre-wrap; max-width: 100%; }
-  svg { max-width: 100%; height: auto; }
-</style>
-</head>
-<body>
-  <div id="graph"></div>
-  <div id="err"></div>
-  <script type="module">
-    const code = ${safeCode};
-    try {
-      const mermaid = (await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs')).default;
-      mermaid.initialize({ startOnLoad: false, theme: '${theme}', securityLevel: 'strict' });
-      const { svg } = await mermaid.render('mmd-svg', code);
-      document.getElementById('graph').innerHTML = svg;
-    } catch (e) {
-      document.getElementById('err').textContent = 'Mermaid 渲染失败（可能处于离线环境或语法有误），可切换「源码」查看：\\n' + (e?.message || e);
-    }
-  </script>
-</body>
-</html>`;
-}
-
 export function ArtifactPane() {
-  const { entries, theme, requestedArtifactMatch } = useFlintway();
+  const { entries, requestedArtifactMatch } = useFlintway();
 
   const artifacts = useMemo(() => {
     const list: ExtractedArtifact[] = [];
@@ -92,7 +57,8 @@ export function ArtifactPane() {
 
   const [filter, setFilter] = useState<FilterGroup>('all');
   const [selectedId, setSelectedId] = useState<string>('');
-  const [viewMode, setViewMode] = useState<'preview' | 'code'>('preview');
+  // 每个 artifact 记住自己的预览/源码选择，切换回来不丢失（与内嵌卡片体验对齐）
+  const [viewModeById, setViewModeById] = useState<Record<string, 'preview' | 'code'>>({});
   const [fullscreen, setFullscreen] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -123,9 +89,7 @@ export function ArtifactPane() {
       return;
     }
     if (!filteredArtifacts.some((a) => a.id === selectedId)) {
-      const latest = filteredArtifacts[filteredArtifacts.length - 1];
-      setSelectedId(latest.id);
-      setViewMode(latest.previewable ? 'preview' : 'code');
+      setSelectedId(filteredArtifacts[filteredArtifacts.length - 1].id);
     }
   }, [filteredArtifacts, artifacts.length, filter, selectedId]);
 
@@ -133,17 +97,29 @@ export function ArtifactPane() {
   useEffect(() => {
     if (!requestedArtifactMatch || artifacts.length === 0) return;
     const needle = requestedArtifactMatch.content.trim();
+    // 精确匹配优先；流式生成中代码块仍在增长时允许包含关系匹配。
+    // 不再回退到「任意最新可预览 artifact」——点 A 却打开 B 比不跳更误导
+    // （如用户消息里的代码块并不在 artifact 列表中）。
     const matched =
       [...artifacts].reverse().find((a) => a.content.trim() === needle) ||
-      [...artifacts].reverse().find((a) => a.previewable);
+      [...artifacts]
+        .reverse()
+        .find((a) => a.content.trim().includes(needle) || needle.includes(a.content.trim()));
     if (matched) {
       if (filter !== 'all' && !matchFilter(matched.kind, filter)) {
         setFilter('all');
       }
       setSelectedId(matched.id);
-      setViewMode(matched.previewable ? 'preview' : 'code');
+      setViewModeById((prev) => ({
+        ...prev,
+        [matched.id]: matched.previewable ? 'preview' : 'code',
+      }));
     }
   }, [requestedArtifactMatch, artifacts, filter]);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [selectedId]);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -172,9 +148,13 @@ export function ArtifactPane() {
     );
   }
 
+  const viewMode: 'preview' | 'code' =
+    viewModeById[current.id] ?? (current.previewable ? 'preview' : 'code');
+  const setViewMode = (mode: 'preview' | 'code') =>
+    setViewModeById((prev) => ({ ...prev, [current.id]: mode }));
+
   const handleSelect = (art: ExtractedArtifact) => {
     setSelectedId(art.id);
-    setViewMode(art.previewable ? 'preview' : 'code');
   };
 
   const handleCopy = async () => {
@@ -206,27 +186,15 @@ export function ArtifactPane() {
   };
 
   const renderKindIcon = (kind: ArtifactKind) => {
-    switch (kind) {
-      case 'html':
-      case 'svg':
-        return <Globe className="h-3.5 w-3.5 text-[var(--accent)]" />;
-      case 'table':
-        return <Table2 className="h-3.5 w-3.5 text-[var(--accent)]" />;
-      case 'mermaid':
-        return <GitBranch className="h-3.5 w-3.5 text-[var(--accent)]" />;
-      case 'markdown':
-        return <FileText className="h-3.5 w-3.5 text-[var(--accent)]" />;
-      default:
-        return <Code2 className="h-3.5 w-3.5 text-[var(--accent)]" />;
-    }
+    if (kind === 'table') return <Table2 className="h-3.5 w-3.5 text-[var(--accent)]" />;
+    if (kind === 'code') return <Code2 className="h-3.5 w-3.5 text-[var(--accent)]" />;
+    // html/svg/mermaid/markdown 与对话流内嵌卡片共用同一套类型图标
+    return (
+      <span className="text-[var(--accent)]">
+        <PreviewKindIcon kind={kind} />
+      </span>
+    );
   };
-
-  const htmlSrcDoc =
-    current.kind === 'svg'
-      ? `<!doctype html><html><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:${theme === 'dark' ? '#111110' : '#faf9f6'};">${current.content}</body></html>`
-      : current.kind === 'mermaid'
-      ? buildMermaidSrcDoc(current.content, theme === 'dark')
-      : current.content;
 
   const renderBody = (isFull: boolean) => (
     <div
@@ -238,14 +206,15 @@ export function ArtifactPane() {
       {viewMode === 'preview' && current.previewable ? (
         current.kind === 'markdown' || current.kind === 'table' ? (
           <div className="p-4 text-sm">
-            <MarkdownRenderer content={current.content} />
+            <MarkdownRenderer content={current.content} disablePreviewCards />
           </div>
         ) : (
-          <iframe
+          <SandboxedPreviewFrame
+            // key 保证切换 artifact 时文档完全重载，不残留上一个预览的脚本状态
+            key={current.id}
+            kind={current.kind as 'html' | 'svg' | 'mermaid'}
+            code={current.content}
             title={current.title}
-            // 严格仅允许 allow-scripts，不包含 allow-same-origin，隔离主站 Cookie 与 API 权限
-            sandbox="allow-scripts"
-            srcDoc={htmlSrcDoc}
             className={cn(
               'h-full w-full border-0',
               current.kind === 'html' ? 'bg-white' : 'bg-[var(--bg-base)]',
@@ -257,6 +226,7 @@ export function ArtifactPane() {
         <div className="p-3 text-xs">
           <MarkdownRenderer
             disableCollapse
+            disablePreviewCards
             content={`\`\`\`${current.lang || 'text'}\n${current.content}\n\`\`\``}
           />
         </div>
@@ -312,36 +282,40 @@ export function ArtifactPane() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {current.previewable && (
-            <div className="flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-base)] p-0.5">
-              <button
-                type="button"
-                onClick={() => setViewMode('preview')}
-                className={cn(
-                  'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] cursor-pointer',
-                  viewMode === 'preview'
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-hover)] font-medium'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                )}
-              >
-                <Eye className="h-3 w-3" />
-                <span>预览</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('code')}
-                className={cn(
-                  'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] cursor-pointer',
-                  viewMode === 'code'
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-hover)] font-medium'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                )}
-              >
-                <Code2 className="h-3 w-3" />
-                <span>源码</span>
-              </button>
-            </div>
-          )}
+          <div className="flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-base)] p-0.5">
+            <button
+              type="button"
+              aria-pressed={viewMode === 'preview'}
+              disabled={!current.previewable}
+              title={current.previewable ? '预览' : '该类型不支持预览，仅可查看源码'}
+              onClick={() => setViewMode('preview')}
+              className={cn(
+                'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px]',
+                current.previewable ? 'cursor-pointer' : 'cursor-not-allowed opacity-40',
+                viewMode === 'preview'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-hover)] font-medium'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              )}
+            >
+              <Eye className="h-3 w-3" />
+              <span>预览</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'code'}
+              title="源码"
+              onClick={() => setViewMode('code')}
+              className={cn(
+                'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] cursor-pointer',
+                viewMode === 'code'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-hover)] font-medium'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              )}
+            >
+              <Code2 className="h-3 w-3" />
+              <span>源码</span>
+            </button>
+          </div>
 
           <button
             type="button"

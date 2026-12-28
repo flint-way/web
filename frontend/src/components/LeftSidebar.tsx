@@ -191,7 +191,7 @@ export function LeftSidebar() {
               disabled={creating}
               onClick={() => void handleInstantNewSession()}
               title="一键新建空白对话（首条消息自动起标题）"
-              className="group fw-card-lift flex flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--accent)]/25 bg-[var(--bg-surface)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--text-primary)] shadow-xs hover:border-[var(--accent)]/45 disabled:opacity-50 cursor-pointer"
+              className="group fw-card-lift flex flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--text-primary)] shadow-xs hover:border-[var(--accent)]/50 hover:bg-[var(--bg-elevated)] disabled:opacity-50 cursor-pointer"
             >
               <IconNewChat className="fw-icon-pop h-4 w-4 text-[var(--accent)]" />
               <span>开启新对话</span>
@@ -213,7 +213,7 @@ export function LeftSidebar() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜索对话…"
-              className="w-full rounded-xl border border-transparent bg-[var(--bg-hover)] py-1.5 pl-8.5 pr-7 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-all focus-visible:border-[var(--accent)]/40 focus-visible:bg-[var(--bg-surface)] focus-visible:outline-none"
+              className="w-full rounded-lg border border-transparent bg-[var(--bg-hover)] py-[7px] pl-8.5 pr-7 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-all focus-visible:border-[var(--accent)]/40 focus-visible:bg-[var(--bg-surface)] focus-visible:outline-none"
             />
             {query && (
               <button
@@ -236,7 +236,7 @@ export function LeftSidebar() {
           ) : (
             groupedActive.map((group) => (
               <div key={group.label} className="space-y-0.5">
-                <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)]">
+                <div className="px-2.5 pb-1 pt-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
                   {group.label}
                 </div>
                 {group.items.map((s) => {
@@ -254,9 +254,9 @@ export function LeftSidebar() {
                         }
                       }}
                       className={cn(
-                        'group flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-[13px] transition-colors cursor-pointer',
+                        'group flex items-center justify-between gap-2 rounded-lg px-2.5 py-[7px] text-[13px] transition-colors cursor-pointer',
                         active
-                          ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                          ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium shadow-[inset_2px_0_0_var(--accent)]'
                           : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                       )}
                     >
@@ -392,7 +392,7 @@ export function LeftSidebar() {
             className="group flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <span className="flex items-center gap-2.5">
-              <IconCommand className="fw-icon-pop h-4 w-4 text-sky-600/85 dark:text-sky-400/85" />
+              <IconCommand className="fw-icon-pop h-4 w-4 text-[var(--text-muted)] group-hover:text-[var(--accent)]" />
               <span>快速搜索与命令</span>
             </span>
             <kbd className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
@@ -409,7 +409,7 @@ export function LeftSidebar() {
                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             )}
           >
-            <IconPrompt className="fw-icon-pop h-4 w-4 text-amber-600/85 dark:text-amber-400/85" />
+            <IconPrompt className="fw-icon-pop h-4 w-4 text-[var(--text-muted)] group-hover:text-[var(--accent)]" />
             <span>系统提示词</span>
           </button>
           <button
@@ -422,7 +422,7 @@ export function LeftSidebar() {
                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             )}
           >
-            <IconModels className="fw-icon-pop h-4 w-4 text-violet-600/85 dark:text-violet-400/85" />
+            <IconModels className="fw-icon-pop h-4 w-4 text-[var(--text-muted)] group-hover:text-[var(--accent)]" />
             <span>模型配置</span>
           </button>
           <button
@@ -435,7 +435,7 @@ export function LeftSidebar() {
                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             )}
           >
-            <IconSettings className="fw-icon-pop h-4 w-4 text-emerald-600/85 dark:text-emerald-400/85" />
+            <IconSettings className="fw-icon-pop h-4 w-4 text-[var(--text-muted)] group-hover:text-[var(--accent)]" />
             <span>外观与设置</span>
           </button>
         </div>

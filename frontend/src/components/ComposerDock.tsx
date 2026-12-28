@@ -7,6 +7,7 @@ import {
   CornerDownLeft,
   FileText,
   Loader2,
+  MessagesSquare,
   Square,
   X,
   Zap,
@@ -34,6 +35,9 @@ export function ComposerDock({ centered = false }: { centered?: boolean } = {}) 
     masterModeLocked,
     setMasterMode,
     pendingAsk,
+    interviewMode,
+    setInterviewMode,
+    interview,
     clearQueue,
     sendMessage,
     stopStreaming,
@@ -282,7 +286,7 @@ export function ComposerDock({ centered = false }: { centered?: boolean } = {}) 
         {/* Main Composer Box */}
         <div
           className={cn(
-            'rounded-[24px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-composer)] transition-all duration-200 focus-within:border-[var(--accent)]/40 focus-within:ring-4 focus-within:ring-[var(--accent)]/10',
+            'rounded-[20px] border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-composer)] transition-all duration-200 focus-within:border-[var(--accent)]/45 focus-within:ring-2 focus-within:ring-[var(--accent)]/10',
             centered ? 'p-4' : 'px-3.5 py-3'
           )}
         >
@@ -373,13 +377,17 @@ export function ComposerDock({ centered = false }: { centered?: boolean } = {}) 
             placeholder={
               pendingAsk
                 ? '上方有待你确认的问题，提交回答后将在当前回复中继续…'
+                : interview
+                ? '访谈进行中：请在上方卡片里回答，或点「直接做」跳过提问…'
                 : busy
                 ? masterMode
-                  ? '主人模式：直接输入内容即刻打断并转向，或点击右侧停止'
-                  : '排队模式：现在发送将自动排队，等当前回复完成后继续发送'
+                  ? '生成中：直接输入即可插话打断并转向，或点击右侧「停止」'
+                  : '生成中：现在发送将排队等待；想立即改向可点右侧「停止」后重发'
+                : interviewMode
+                ? '先问清再做：描述你的目标，我会逐个确认关键决策，再出实施计划…'
                 : '输入问题…（Ctrl+V 粘贴图片 · 拖拽上传文档 · / 快捷命令）'
             }
-            className="w-full resize-none bg-transparent px-2 py-1 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            className="w-full resize-none bg-transparent px-2 py-1 text-[14.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
 
           <div className="mt-2 flex items-center justify-between gap-2 px-1">
@@ -516,11 +524,11 @@ export function ComposerDock({ centered = false }: { centered?: boolean } = {}) 
                 className={cn(
                   'group inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors cursor-pointer',
                   useKnowledge
-                    ? 'bg-violet-500/12 text-violet-600 dark:text-violet-400'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                 )}
               >
-                <IconKnowledge className={cn('fw-icon-pop h-3.5 w-3.5 shrink-0', useKnowledge ? 'text-violet-500' : 'text-violet-500/75')} />
+                <IconKnowledge className={cn('fw-icon-pop h-3.5 w-3.5 shrink-0', useKnowledge ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]')} />
                 <span className="hidden sm:inline">{useKnowledge ? '优先查知识库' : '知识库'}</span>
               </button>
 
@@ -555,6 +563,31 @@ export function ComposerDock({ centered = false }: { centered?: boolean } = {}) 
                   {masterMode ? '主人模式' : masterModeLocked ? '排队模式' : '主人模式'}
                 </span>
               </button>
+
+              {/* 先问清再做（反问式需求摸底）开关 */}
+              <button
+                type="button"
+                onClick={() => setInterviewMode(!interviewMode)}
+                title={
+                  interviewMode
+                    ? '已开启「先问清再做」：发送后先逐个确认关键决策、生成实施计划，确认后再执行（点击关闭，恢复直接发送）'
+                    : '开启「先问清再做」：适合不熟悉的领域，发送后先反问摸清需求再出计划，不直接开干'
+                }
+                className={cn(
+                  'group inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors cursor-pointer',
+                  interviewMode
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-hover)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                )}
+              >
+                <MessagesSquare
+                  className={cn(
+                    'fw-icon-pop h-3.5 w-3.5 shrink-0',
+                    interviewMode ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                  )}
+                />
+                <span className="hidden sm:inline">先问清再做</span>
+              </button>
             </div>
 
             <div className="flex items-center gap-1.5">
@@ -562,6 +595,7 @@ export function ComposerDock({ centered = false }: { centered?: boolean } = {}) 
                 <button
                   type="button"
                   onClick={stopStreaming}
+                  title="停止生成（也可直接在输入框打字插话改向）"
                   className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--danger)]/12 px-3 text-xs font-medium text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/20 cursor-pointer"
                 >
                   <Square className="h-2.5 w-2.5 fill-current" />
@@ -577,15 +611,17 @@ export function ComposerDock({ centered = false }: { centered?: boolean } = {}) 
                     ? '附件上传中…'
                     : busy
                     ? masterMode
-                      ? '主人模式：立即打断并转向 (Enter)'
+                      ? '插话改向：立即打断当前步骤并转向 (Enter)'
                       : '排队等待：当前回复完成后自动发送 (Enter)'
+                    : interviewMode && !interview
+                    ? '开始访谈：先问清关键决策再出计划 (Enter)'
                     : '发送 (Enter)'
                 }
                 className={cn(
-                  'inline-flex h-8 items-center justify-center rounded-full shadow-xs transition-all active:scale-95 disabled:opacity-25 cursor-pointer',
+                  'inline-flex h-8 items-center justify-center rounded-full shadow-xs transition-all active:scale-95 disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] disabled:shadow-none cursor-pointer',
                   busy && canSend
                     ? 'gap-1 bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]'
-                    : 'w-8 bg-[var(--text-primary)] text-[var(--bg-base)] hover:opacity-85'
+                    : 'w-8 bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]'
                 )}
               >
                 {busy && canSend ? (

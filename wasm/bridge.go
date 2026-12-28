@@ -15,6 +15,7 @@ import (
 
 	agent2 "github.com/flint-way/core/agent"
 	"github.com/flint-way/core/memory"
+	"github.com/flint-way/web/internal/interaction"
 	"github.com/flint-way/web/internal/runtime"
 )
 
@@ -47,6 +48,10 @@ type initPayload struct {
 	ModelStore    *agent2.ModelStoreData      `json:"modelStore"`
 	SystemPrompt  *string                     `json:"systemPrompt"`
 	Settings      *runtime.WebRuntimeSettings `json:"settings"`
+	// 交互兼容水合（前端 IndexedDB 回注；缺省则内存存储，见 interaction.go）
+	Interviews        json.RawMessage `json:"interviews"`
+	ProactiveMessages json.RawMessage `json:"proactiveMessages"`
+	ProactiveConfig   json.RawMessage `json:"proactiveConfig"`
 }
 
 type activeStreamRun struct {
@@ -63,9 +68,18 @@ type wasmBridge struct {
 	sessMu       sync.Mutex
 	sessArchived map[string]bool
 
-	confirmMu sync.Mutex
-	askUsers  map[string]chan agent2.AskUserResponse
-	confirmID atomic.Uint64
+	confirmMu     sync.Mutex
+	askUsers      map[string]chan agent2.AskUserResponse
+	confirms      map[string]confirmEntry
+	planApprovals map[string]chan planDecision
+	confirmID     atomic.Uint64
+
+	// 交互兼容共享层服务（interview/proactive，见 interaction.go）
+	interviewSvc    *interaction.InterviewService
+	proactiveSvc    *interaction.ProactiveService
+	proactiveCancel context.CancelFunc
+	proactiveSubMu  sync.Mutex
+	proactiveSubs   []func(eventName, dataJSON string)
 
 	activeRunMu sync.Mutex
 	activeRuns  map[string]*activeStreamRun
@@ -118,12 +132,15 @@ func initBridge(ctx context.Context, payloadJSON string, onPersist func(kind, ke
 	runtime.SyncRAGEmbedder(ag, runtime.GetWebToolSettings().RAGForceTFIDF)
 
 	b := &wasmBridge{
-		agent:        ag,
-		sessArchived: make(map[string]bool),
-		askUsers:     make(map[string]chan agent2.AskUserResponse),
-		activeRuns:   make(map[string]*activeStreamRun),
-		onPersist:    onPersist,
+		agent:         ag,
+		sessArchived:  make(map[string]bool),
+		askUsers:      make(map[string]chan agent2.AskUserResponse),
+		confirms:      make(map[string]confirmEntry),
+		planApprovals: make(map[string]chan planDecision),
+		activeRuns:    make(map[string]*activeStreamRun),
+		onPersist:     onPersist,
 	}
+	b.initInteractionServices(&p)
 
 	for _, id := range p.ArchivedIDs {
 		if clean := strings.TrimSpace(id); clean != "" {
@@ -190,6 +207,7 @@ func initBridge(ctx context.Context, payloadJSON string, onPersist func(kind, ke
 }
 
 func (b *wasmBridge) shutdown() {
+	b.stopInteractionServices()
 	b.activeRunMu.Lock()
 	runs := make([]*activeStreamRun, 0, len(b.activeRuns))
 	for _, r := range b.activeRuns {

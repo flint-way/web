@@ -1,12 +1,13 @@
 package server
 
 import (
-	agent2 "github.com/flint-way/core/agent"
-	"github.com/flint-way/web/internal/ui"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	agent2 "github.com/flint-way/core/agent"
+	"github.com/flint-way/web/internal/interaction"
+	"github.com/flint-way/web/internal/ui"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -114,6 +115,13 @@ type Server struct {
 	nativeSubs   map[uint64]chan RawNativeEvent
 	nativeSubSeq atomic.Uint64
 	nativeUnsub  func() // 常驻订阅：预演 / 成本 / 经验 / 子智能体 / todo / 运行态 → /api/native/events
+
+	// 交互兼容共享层服务（internal/interaction，与 wasm 形态共用）：
+	// 反问式需求摸底 /api/interview/* 与主动唤醒 /api/proactive/*。
+	interactionMu sync.Mutex
+	interviewSvc  *interaction.InterviewService
+	interviewFile string // 仅测试注入：覆盖默认的 flintway/interviews.json 路径
+	proactiveSvc  *interaction.ProactiveService
 }
 
 // New 创建统一服务实例，mode 通常为 "web" 或 "desktop"。
@@ -159,6 +167,8 @@ func New(ag *agent2.Agent, mode string) *Server {
 		})
 	}
 	s.loadKnowledgeBase()
+	// 主动唤醒 Engine 随 Server 生命周期运行（Close 时停止）。
+	s.proactiveService()
 	return s
 }
 
@@ -193,46 +203,11 @@ func (s *Server) getActiveRunner(sessionID string) *agent2.Agent {
 	return s.agent
 }
 
-// newStreamInteractionHandler 为单条独立 SSE 流构造专属交互回调，避免并发会话互相抢占 ask_user 事件。
-func (s *Server) newStreamInteractionHandler(reqCtx context.Context, send func(eventName string, payload interface{})) agent2.InteractionHandler {
-	return agent2.InteractionFuncs{
-		OnAskUser: func(askCtx context.Context, askReq agent2.AskUserRequest) (agent2.AskUserResponse, error) {
-			aid := fmt.Sprintf("ask_%d", s.confirmID.Add(1))
-			ch := make(chan agent2.AskUserResponse, 1)
-			s.confirmMu.Lock()
-			s.askUsers[aid] = ch
-			s.confirmMu.Unlock()
-
-			if send != nil {
-				send("ask_user", map[string]interface{}{
-					"ask_id":    aid,
-					"questions": askReq.Questions,
-				})
-			}
-			cleanup := func() {
-				s.confirmMu.Lock()
-				delete(s.askUsers, aid)
-				s.confirmMu.Unlock()
-			}
-			var reqDone <-chan struct{}
-			if reqCtx != nil {
-				reqDone = reqCtx.Done()
-			}
-			select {
-			case resp := <-ch:
-				return resp, nil
-			case <-askCtx.Done():
-				cleanup()
-				return agent2.AskUserResponse{}, askCtx.Err()
-			case <-reqDone:
-				cleanup()
-				return agent2.AskUserResponse{}, reqCtx.Err()
-			case <-time.After(10 * time.Minute):
-				cleanup()
-				return agent2.AskUserResponse{}, fmt.Errorf("等待用户回答超时")
-			}
-		},
-	}
+// newStreamInteractionHandler 为单条独立 SSE 流构造专属交互回调，避免并发会话
+// 互相抢占交互事件。confirm/plan/ask 三条通道齐全（与主 Agent 的常驻 handler
+// 共用同一实现，只是事件投递到本流而非活跃流槽位）。
+func (s *Server) newStreamInteractionHandler(runner *agent2.Agent, reqCtx context.Context, send func(eventName string, payload interface{})) agent2.InteractionHandler {
+	return s.newInteractionHandlerFor(runner, reqCtx, send)
 }
 
 // acquireSessionRunner 为单次聊天流获取独立会话执行器，支持多会话同时流式输出互不干扰。
@@ -271,7 +246,7 @@ func (s *Server) acquireSessionRunner(
 			return nil, func() {}, err
 		}
 	}
-	runner.SetInteractionHandler(s.newStreamInteractionHandler(reqCtx, send))
+	runner.SetInteractionHandler(s.newStreamInteractionHandler(runner, reqCtx, send))
 
 	if sid != "" {
 		s.activeRunMu.Lock()
@@ -295,11 +270,18 @@ func (s *Server) acquireSessionRunner(
 	return runner, release, nil
 }
 
-// Close 释放服务持有的后台订阅（常驻事件转发到 /api/native/events）。
+// Close 释放服务持有的后台订阅（常驻事件转发到 /api/native/events），
+// 并停止主动唤醒 Engine。
 func (s *Server) Close() {
 	if s.nativeUnsub != nil {
 		s.nativeUnsub()
 		s.nativeUnsub = nil
+	}
+	s.interactionMu.Lock()
+	svc := s.proactiveSvc
+	s.interactionMu.Unlock()
+	if svc != nil {
+		svc.Stop()
 	}
 }
 
@@ -351,16 +333,44 @@ func (s *Server) emitInteractiveEvent(eventName string, payload interface{}) {
 }
 
 func (s *Server) newInteractionHandler() agent2.InteractionHandler {
+	return s.newInteractionHandlerFor(s.agent, nil, nil)
+}
+
+// newInteractionHandlerFor 构造完整的 InteractionHandler（工具审批 confirm、
+// 计划审批 plan、提问 ask_user）。send 非空时事件投递到该 SSE 流、reqCtx 为
+// 该流的请求上下文；为空时走活跃流槽位（无活跃流则广播到 /api/native/events）。
+// ag 用于风控评估（独立会话 runner 传自身，主 Agent 传 s.agent）。
+func (s *Server) newInteractionHandlerFor(ag *agent2.Agent, reqCtx context.Context, send func(eventName string, payload interface{})) agent2.InteractionHandler {
+	if ag == nil {
+		ag = s.agent
+	}
+	emit := func(eventName string, payload interface{}) {
+		if send != nil {
+			send(eventName, payload)
+			return
+		}
+		s.emitInteractiveEvent(eventName, payload)
+	}
+	reqDoneChan := func() <-chan struct{} {
+		ctx := reqCtx
+		if ctx == nil {
+			_, ctx = s.currentStreamSink()
+		}
+		if ctx == nil {
+			return nil
+		}
+		return ctx.Done()
+	}
 	return agent2.InteractionFuncs{
 		OnConfirmTool: func(confirmCtx context.Context, call agent2.ToolCall) (bool, string) {
 			cid := fmt.Sprintf("cfm_%d", s.confirmID.Add(1))
 			ch := make(chan confirmDecision, 1)
-			risk := s.agent.EvaluateToolRisk(call)
+			risk := ag.EvaluateToolRisk(call)
 			s.confirmMu.Lock()
 			s.confirms[cid] = confirmEntry{toolName: call.Function.Name, tier: risk.Tier, ch: ch}
 			s.confirmMu.Unlock()
 
-			s.emitInteractiveEvent("confirm", map[string]interface{}{
+			emit("confirm", map[string]interface{}{
 				"confirm_id":      cid,
 				"tool_call_id":    call.ID,
 				"name":            call.Function.Name,
@@ -368,7 +378,7 @@ func (s *Server) newInteractionHandler() agent2.InteractionHandler {
 				"tier":            risk.Tier,
 				"tier_label":      riskTierLabel(risk.Tier),
 				"reason":          risk.Reason,
-				"permission_mode": s.agent.GetPermissionMode(),
+				"permission_mode": ag.GetPermissionMode(),
 				"fast_l1_granted": s.fastL1Granted(),
 			})
 
@@ -378,11 +388,7 @@ func (s *Server) newInteractionHandler() agent2.InteractionHandler {
 				s.confirmMu.Unlock()
 			}
 
-			_, reqCtx := s.currentStreamSink()
-			var reqDone <-chan struct{}
-			if reqCtx != nil {
-				reqDone = reqCtx.Done()
-			}
+			reqDone := reqDoneChan()
 
 			select {
 			case dec := <-ch:
@@ -405,7 +411,7 @@ func (s *Server) newInteractionHandler() agent2.InteractionHandler {
 			s.planApprovals[pid] = ch
 			s.confirmMu.Unlock()
 
-			s.emitInteractiveEvent("plan", map[string]interface{}{
+			emit("plan", map[string]interface{}{
 				"plan_id": pid,
 				"phase":   "approval_required",
 				"plan":    plan,
@@ -416,11 +422,7 @@ func (s *Server) newInteractionHandler() agent2.InteractionHandler {
 				s.confirmMu.Unlock()
 			}
 
-			_, reqCtx := s.currentStreamSink()
-			var reqDone <-chan struct{}
-			if reqCtx != nil {
-				reqDone = reqCtx.Done()
-			}
+			reqDone := reqDoneChan()
 
 			select {
 			case dec := <-ch:
@@ -443,7 +445,7 @@ func (s *Server) newInteractionHandler() agent2.InteractionHandler {
 			s.askUsers[aid] = ch
 			s.confirmMu.Unlock()
 
-			s.emitInteractiveEvent("ask_user", map[string]interface{}{
+			emit("ask_user", map[string]interface{}{
 				"ask_id":    aid,
 				"questions": askReq.Questions,
 			})
@@ -453,11 +455,7 @@ func (s *Server) newInteractionHandler() agent2.InteractionHandler {
 				s.confirmMu.Unlock()
 			}
 
-			_, reqCtx := s.currentStreamSink()
-			var reqDone <-chan struct{}
-			if reqCtx != nil {
-				reqDone = reqCtx.Done()
-			}
+			reqDone := reqDoneChan()
 
 			select {
 			case resp := <-ch:
@@ -467,7 +465,7 @@ func (s *Server) newInteractionHandler() agent2.InteractionHandler {
 				return agent2.AskUserResponse{}, askCtx.Err()
 			case <-reqDone:
 				cleanup()
-				return agent2.AskUserResponse{}, reqCtx.Err()
+				return agent2.AskUserResponse{}, context.Canceled
 			case <-time.After(10 * time.Minute):
 				cleanup()
 				return agent2.AskUserResponse{}, fmt.Errorf("等待用户回答超时")
@@ -488,10 +486,18 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /{$}", s.serveAsset("assets/index.html", "text/html; charset=utf-8"))
 
-
 	mux.HandleFunc("POST /api/chat/stream", s.handleChatStream)
 	mux.HandleFunc("POST /api/chat/queue", s.handleChatQueue)
 	mux.HandleFunc("DELETE /api/chat/queue", s.handleChatQueueClear)
+	mux.HandleFunc("POST /api/chat/stop", s.handleChatStop)
+	mux.HandleFunc("POST /api/interview/start", s.handleInterviewStart)
+	mux.HandleFunc("POST /api/interview/answer", s.handleInterviewAnswer)
+	mux.HandleFunc("POST /api/interview/just-do-it", s.handleInterviewJustDoIt)
+	mux.HandleFunc("POST /api/interview/confirm-plan", s.handleInterviewConfirmPlan)
+	mux.HandleFunc("GET /api/proactive/messages", s.handleProactiveMessages)
+	mux.HandleFunc("POST /api/proactive/trigger", s.handleProactiveTrigger)
+	mux.HandleFunc("GET /api/proactive/config", s.handleProactiveConfigGet)
+	mux.HandleFunc("POST /api/proactive/config", s.handleProactiveConfigSet)
 	mux.HandleFunc("POST /api/confirm", s.handleConfirm)
 	mux.HandleFunc("POST /api/upload", s.handleUpload)
 	mux.HandleFunc("GET /api/meta", s.handleMeta)

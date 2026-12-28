@@ -30,6 +30,8 @@ import { isImageAttachment } from '@flint-way/utils';
 import { useFlintway } from '@/store/useFlintwayStore';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { ComposerDock } from '@/components/ComposerDock';
+import { InterviewCard } from '@/components/InterviewCard';
+import { ConfirmCard, PlanApprovalCard, ProactiveCard } from '@/components/ApprovalCards';
 import { FlintLogo } from '@/components/FlintLogo';
 import {
   heroKnowledgeUrl,
@@ -188,15 +190,15 @@ function ToolCategoryIcon({
 
   switch (category) {
     case 'web_search':
-      return <IconWebSearch className={cn(className, 'text-sky-600 dark:text-sky-400')} />;
+      return <IconWebSearch className={cn(className, 'text-[var(--text-muted)]')} />;
     case 'web_fetch':
-      return <IconWebFetch className={cn(className, 'text-teal-600 dark:text-teal-400')} />;
+      return <IconWebFetch className={cn(className, 'text-[var(--text-muted)]')} />;
     case 'rag':
-      return <IconKnowledge className={cn(className, 'text-violet-600 dark:text-violet-400')} />;
+      return <IconKnowledge className={cn(className, 'text-[var(--text-muted)]')} />;
     case 'time':
-      return <IconClock className={cn(className, 'text-emerald-600 dark:text-emerald-400')} />;
+      return <IconClock className={cn(className, 'text-[var(--text-muted)]')} />;
     case 'plan':
-      return <ListTodo className={cn(className, 'text-amber-600 dark:text-amber-400')} />;
+      return <ListTodo className={cn(className, 'text-[var(--text-muted)]')} />;
     case 'hitl':
       return <IconAskUser className={cn(className, 'text-[var(--accent)]')} />;
     default:
@@ -528,7 +530,7 @@ function UserBubble({
 
   return (
     <div className="fw-msg-in group w-full">
-      <div className="flex w-full flex-col items-start space-y-2">
+      <div className="flex w-full flex-col items-end space-y-1.5">
         {editing ? (
           <div className="w-full space-y-2.5 rounded-2xl border border-[var(--accent)]/45 bg-[var(--bg-surface)] p-3.5 shadow-[var(--shadow-card)]">
             <textarea
@@ -569,7 +571,7 @@ function UserBubble({
             </div>
           </div>
         ) : (
-          <div className="w-full rounded-2xl border border-[var(--bubble-user-border)] bg-[var(--bubble-user-bg)] px-4.5 py-3.5 text-[14.5px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words">
+          <div className="w-fit max-w-[88%] rounded-3xl rounded-br-lg border border-[var(--bubble-user-border)] bg-[var(--bubble-user-bg)] px-4 py-3 text-[14.5px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words">
             {data.content && <div>{data.content}</div>}
             {data.attachments?.length > 0 && (
               <div className={cn('flex flex-wrap gap-2', data.content && 'mt-2.5')}>
@@ -604,7 +606,7 @@ function UserBubble({
         )}
 
         {!busy && !editing && (
-          <div className="flex h-5 items-center gap-1.5 pl-1 text-[11px] text-[var(--text-muted)]">
+          <div className="flex h-5 items-center gap-1.5 pr-1 text-[11px] text-[var(--text-muted)]">
             {confirmRollback ? (
               <div className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px]">
                 <span className="text-[var(--accent-hover)]">撤回此轮并放回输入框？</span>
@@ -614,7 +616,7 @@ function UserBubble({
                     setConfirmRollback(false);
                     void rollbackToTurn(data.turnIndex);
                   }}
-                  className="rounded bg-[var(--accent)] px-1.5 py-0.5 font-medium text-white hover:bg-[var(--accent-hover)] cursor-pointer"
+                  className="rounded bg-[var(--accent)] px-1.5 py-0.5 font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] cursor-pointer"
                 >
                   确认
                 </button>
@@ -814,9 +816,9 @@ function AssistantBubble({ data }: { data: AssistantTurnData }) {
   };
 
   return (
-    <div className="fw-msg-in group flex items-start gap-2.5">
-      <div className="fw-logo-trigger mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center text-[var(--text-primary)]">
-        <FlintLogo className="h-5 w-5" active={data.status === 'streaming'} interactive />
+    <div className="fw-msg-in group flex items-start gap-3">
+      <div className="fw-logo-trigger mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]">
+        <FlintLogo className="h-[18px] w-[18px]" active={data.status === 'streaming'} interactive />
       </div>
       <div className="min-w-0 flex-1 space-y-2">
         {/* Unified Collapsible Thinking & Process Timeline */}
@@ -949,6 +951,9 @@ export function ChatPane() {
     currentModel,
     setActiveView,
     insertIntoComposer,
+    interview,
+    pendingConfirm,
+    pendingPlan,
   } = useFlintway();
 
   const [stepsOpen, setStepsOpen] = useState(true);
@@ -973,7 +978,7 @@ export function ChatPane() {
 
   useEffect(() => {
     if (autoScroll) scrollToBottom();
-  }, [entries, autoScroll]);
+  }, [entries, autoScroll, interview, pendingConfirm, pendingPlan]);
 
   useEffect(() => {
     if (!lightboxImage) return;
@@ -991,13 +996,16 @@ export function ChatPane() {
     setAutoScroll(near);
   };
 
-  const visibleEntries = entries.filter((e) => e.kind === 'user' || e.kind === 'assistant');
+  const visibleEntries = entries.filter(
+    (e) => e.kind === 'user' || e.kind === 'assistant' || e.kind === 'proactive'
+  );
+  const hasInteractionCard = Boolean(interview || pendingConfirm || pendingPlan);
 
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden bg-[var(--bg-base)]">
       {/* Unconfigured Model Banner (non-empty conversation fallback) */}
       {!currentModel && visibleEntries.length > 0 && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--accent)]/25 bg-[var(--accent-soft)] px-4 py-2 text-xs text-[var(--text-primary)]">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 text-xs text-[var(--text-secondary)]">
           <div className="flex items-center gap-2">
             <Cpu className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
             <span>尚未配置默认模型或 API Key，配置后即可继续对话。</span>
@@ -1060,8 +1068,8 @@ export function ChatPane() {
       )}
 
       {/* Chat Scroll Area or Centered Editorial Empty State */}
-      {visibleEntries.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-12 pt-6">
+      {visibleEntries.length === 0 && !hasInteractionCard ? (
+        <div className="fw-hero-glow flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-12 pt-6">
           <div className="fw-msg-in flex w-full max-w-[740px] flex-col items-center text-center">
             <div
               title="悬停触发线性重绘 · 点击擦出火石火花"
@@ -1069,26 +1077,26 @@ export function ChatPane() {
             >
               <FlintLogo className="h-12 w-12" animated interactive />
             </div>
-            <h1 className="font-editorial text-[28px] sm:text-[32px] font-medium tracking-tight text-[var(--text-primary)]">
+            <h1 className="font-editorial text-[30px] sm:text-[34px] font-medium leading-tight tracking-tight text-[var(--text-primary)]">
               {getEditorialGreeting()}
             </h1>
             <div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs text-[var(--text-muted)]">
               <span className="inline-flex items-center gap-1.5">
-                <Globe className="h-3.5 w-3.5 text-sky-600/80 dark:text-sky-400/80" />
+                <Globe className="h-3.5 w-3.5 text-[var(--accent)]" />
                 联网深研
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <BookOpen className="h-3.5 w-3.5 text-violet-600/80 dark:text-violet-400/80" />
+                <BookOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
                 持久知识库
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <Paperclip className="h-3.5 w-3.5 text-emerald-600/80 dark:text-emerald-400/80" />
+                <Paperclip className="h-3.5 w-3.5 text-[var(--accent)]" />
                 文档与图片
               </span>
             </div>
 
             {!currentModel && (
-              <div className="mt-5 flex w-full items-center justify-between gap-3 rounded-2xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-4 py-2.5 text-left text-xs text-[var(--text-primary)]">
+              <div className="mt-5 flex w-full items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-left text-xs text-[var(--text-secondary)]">
                 <div className="flex min-w-0 items-center gap-2">
                   <Cpu className="h-4 w-4 shrink-0 text-[var(--accent)]" />
                   <span className="truncate">尚未配置默认模型或 API Key，配置后即可开始对话</span>
@@ -1113,7 +1121,7 @@ export function ChatPane() {
                   key={card.title}
                   type="button"
                   onClick={() => insertIntoComposer(card.prompt)}
-                  className="group fw-card-lift flex items-center gap-3.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 text-left hover:border-[var(--accent)]/35 cursor-pointer"
+                  className="group fw-card-lift flex items-center gap-3.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 p-4 text-left hover:border-[var(--accent)]/40 hover:bg-[var(--bg-surface)] cursor-pointer"
                 >
                   <img
                     src={card.iconUrl}
@@ -1121,10 +1129,10 @@ export function ChatPane() {
                     className="fw-icon-pop h-10 w-10 shrink-0 rounded-xl"
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="text-[13px] font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                    <div className="text-[13.5px] font-medium text-[var(--text-primary)]">
                       {card.title}
                     </div>
-                    <div className="mt-0.5 truncate text-[11.5px] text-[var(--text-muted)]">
+                    <div className="mt-1 truncate text-xs text-[var(--text-muted)]">
                       {card.desc}
                     </div>
                   </div>
@@ -1139,19 +1147,25 @@ export function ChatPane() {
           onScroll={handleScroll}
           className="flex-1 overflow-y-auto px-4 py-7"
         >
-          <div className="mx-auto max-w-[760px] space-y-7">
+          <div className="mx-auto max-w-[760px] space-y-8">
             {visibleEntries.map((entry) =>
               entry.kind === 'user' ? (
                 <UserBubble key={entry.data.id} data={entry.data} onOpenImage={setLightboxImage} />
               ) : entry.kind === 'assistant' ? (
                 <AssistantBubble key={entry.data.id} data={entry.data} />
+              ) : entry.kind === 'proactive' ? (
+                <ProactiveCard key={entry.data.id} data={entry.data} />
               ) : null
             )}
+            {/* 交互卡片内嵌对话流末尾：反问访谈 / 工具审批 / 计划审批 */}
+            <InterviewCard />
+            <ConfirmCard />
+            <PlanApprovalCard />
           </div>
         </div>
       )}
 
-      {!autoScroll && visibleEntries.length > 0 && (
+      {!autoScroll && (visibleEntries.length > 0 || hasInteractionCard) && (
         <button
           type="button"
           onClick={() => {

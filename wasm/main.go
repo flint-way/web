@@ -110,6 +110,23 @@ func main() {
 		})
 	}))
 
+	// proactive 投递订阅：cb("proactive_message", jsonString)。
+	// 页面开着才有投递；补投用 call("proactive.messages", {since})。
+	apiObj.Set("subscribeProactive", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if len(args) == 0 || args[0].Type() != js.TypeFunction {
+			return false
+		}
+		cb := args[0]
+		rt := getBridge()
+		if rt == nil {
+			return false
+		}
+		rt.addProactiveSubscriber(func(eventName, dataJSON string) {
+			cb.Invoke(eventName, dataJSON)
+		})
+		return true
+	}))
+
 	js.Global().Set("__flintwayWasm", apiObj)
 	select {}
 }

@@ -23,7 +23,11 @@ interface FlintwayWasmGlobal {
     requestJSON: string,
     onEvent: (eventName: string, dataJSON: string) => void
   ): Promise<string>;
+  /** proactive 投递订阅：cb("proactive_message", json)；运行时未 init 时返回 false。无退订。 */
+  subscribeProactive?(cb: (eventName: string, dataJSON: string) => void): boolean;
 }
+
+export type ProactiveEventCallback = (eventName: string, dataJSON: string) => void;
 
 declare global {
   // eslint-disable-next-line no-var
@@ -156,6 +160,7 @@ class WasmBridgeClient {
   private cachedMeta: MetaResponse | null = null;
   private snapshot: WasmStatusSnapshot = { status: 'idle', error: null };
   private listeners = new Set<(snap: WasmStatusSnapshot) => void>();
+  private proactiveListeners = new Set<ProactiveEventCallback>();
 
   private setStatus(status: WasmLoadStatus, error: string | null = null) {
     this.snapshot = { status, error };
@@ -234,6 +239,13 @@ class WasmBridgeClient {
     const metaJSON = await wasm.init(JSON.stringify(payload), (kind, key, valueJSON) => {
       void handlePersist(kind, key, valueJSON);
     });
+    // 每次 init（含 retry 重建 bridge）后挂一次全局投递回调，分发给当前订阅者；
+    // 旧 bridge 的订阅随其 shutdown 失效，不会重复投递。
+    wasm.subscribeProactive?.((eventName, dataJSON) => {
+      for (const fn of this.proactiveListeners) {
+        fn(eventName, dataJSON);
+      }
+    });
     const meta = JSON.parse(metaJSON) as MetaResponse;
     this.cachedMeta = meta;
     this.setStatus('ready', null);
@@ -266,6 +278,17 @@ class WasmBridgeClient {
     }
     const raw = await wasm.startChatStream(JSON.stringify(req), onEvent);
     return JSON.parse(raw) as ChatStreamResult;
+  }
+
+  /**
+   * 订阅 proactive 实时投递（wasm 形态）。init 前订阅亦可，init 完成后自动生效；
+   * wasm 加载失败时永不触发，调用方应结合 subscribeStatus 走 server SSE 回退。
+   */
+  subscribeProactive(cb: ProactiveEventCallback): () => void {
+    this.proactiveListeners.add(cb);
+    return () => {
+      this.proactiveListeners.delete(cb);
+    };
   }
 }
 

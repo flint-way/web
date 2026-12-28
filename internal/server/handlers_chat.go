@@ -74,12 +74,21 @@ func (s *Server) handleChatQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := s.getActiveRunner(req.SessionID)
+	if target == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]interface{}{"error": "Agent 未就绪"})
+		return
+	}
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	var item agent2.QueuedInput
-	var steered bool
+	var steered, preempted bool
 	switch mode {
 	case "", string(agent2.InputModeSteer):
+		// steer：软打断当前 step 并转向新指令（主人插话的默认路径）。
 		item, steered = target.Steer(req.Message, req.Attachments)
+	case string(agent2.InputModePreempt):
+		// preempt：主人模式抢占，立即打断当前输出/审批/只读工具并清旧队列。
+		item, preempted = target.Preempt(req.Message, req.Attachments)
+		steered = preempted
 	case string(agent2.InputModeInject), string(agent2.InputModeFollowUp):
 		item, _ = target.Enqueue(agent2.EnqueueRequest{
 			Message:     req.Message,
@@ -91,11 +100,71 @@ func (s *Server) handleChatQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"queued":  target.QueuedCount(),
-		"id":      item.ID,
-		"mode":    item.Mode,
-		"steered": steered,
+		"queued":    target.QueuedCount(),
+		"id":        item.ID,
+		"mode":      item.Mode,
+		"steered":   steered,
+		"preempted": preempted,
 	})
+}
+
+// handleChatStop 真正中断当前生成（前端停止按钮）：经 core Agent.Interrupt
+// 取消运行上下文（LLM 输出、审批等待、工具执行都会收到取消），并清空排队
+// 输入，避免停止后队列里的 followup 又自动跑起来。
+// 请求 {session_id?}，返回 {ok, stopped, session_id}；stopped=false 表示
+// 该会话当前没有在跑的生成（幂等，前端可放心重复调用）。
+func (s *Server) handleChatStop(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"session_id,omitempty"`
+	}
+	// 允许空 body（停止当前会话）。
+	if r.ContentLength != 0 {
+		if err := readJSONBody(r, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]interface{}{"error": err.Error()})
+			return
+		}
+	}
+	sid := strings.TrimSpace(req.SessionID)
+	target := s.stopTarget(sid)
+	stopped := false
+	if target != nil {
+		stopped = target.Interrupt("用户停止生成")
+		target.ClearQueuedInputs()
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"ok":         true,
+		"stopped":    stopped,
+		"session_id": sid,
+	})
+}
+
+// stopTarget 解析停止目标：指定会话优先找其独立 runner；多会话并发模式下
+// 指定会话没在跑时不误停主 Agent 的其他会话；未指定时停主 Agent，
+// 主 Agent 空闲而恰有一个独立 runner 在跑时停那个。
+func (s *Server) stopTarget(sessionID string) *agent2.Agent {
+	if sessionID != "" {
+		s.activeRunMu.Lock()
+		runner := s.activeRuns[sessionID]
+		s.activeRunMu.Unlock()
+		if runner != nil {
+			return runner
+		}
+		if s.agentFactory != nil && s.agent != nil && s.agent.CurrentSessionID() != sessionID {
+			return nil
+		}
+		return s.agent
+	}
+	if s.agent != nil && s.agent.IsRunning() {
+		return s.agent
+	}
+	s.activeRunMu.Lock()
+	defer s.activeRunMu.Unlock()
+	if len(s.activeRuns) == 1 {
+		for _, runner := range s.activeRuns {
+			return runner
+		}
+	}
+	return s.agent
 }
 
 func (s *Server) handleChatQueueClear(w http.ResponseWriter, r *http.Request) {

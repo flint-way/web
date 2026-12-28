@@ -2,81 +2,97 @@
   <img src="docs/hero.svg" alt="flintway web" width="100%" />
 
   <p>
-    <strong>A zero-blast-radius browser Q&amp;A and knowledge workspace in a single Go binary.</strong>
+    <strong>No install, no backend to deploy — open your browser and meet an agent that asks first, reaches out on its own, and lets you interrupt anytime.</strong>
   </p>
 
   <p>
-    <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="docs/API_CALL_SPEC.md">API Spec</a> · <a href="docs/DESIGN.md">Design</a>
+    <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/flint-way/core">core kernel</a> · <a href="docs/DESIGN.md">Design doc</a>
   </p>
 </div>
 
-## Quick Start
+Most web agents drag a server behind them: something to deploy, something to operate, and your keys and conversations pass through it. flint-way/web takes the other path — the [core kernel](https://github.com/flint-way/core) is compiled to WebAssembly and runs **entirely in your browser**. No backend. Drop the static files on any host, model APIs are called directly from the browser, and your data lives in local IndexedDB.
 
-Requires Go 1.27+.
+![UI](docs/ui.svg)
+
+## Sound familiar?
+
+- You want to try an agent, but first: install things, start services, configure everything — enthusiasm dies in deployment
+- Your request is still fuzzy, but the agent is already charging ahead — in the wrong direction
+- It went off track and all you can do is wait, or brutally refresh the page
+- It generated an HTML page or a Markdown doc, and you have to copy it elsewhere just to look at it
+- Your conversations and API key sit on someone else's server, and that never quite feels right
+
+## What it does
+
+### ❓ Asks first, acts second
+Flip on "Ask before doing" and it won't just start. It breaks your vague request into open decisions, then asks one question at a time — with options, plain-language term explanations, and why it's asking. At the end you get a requirements brief and an implementation plan; nothing runs until you approve. Impatient? Hit "Just do it" anytime.
+
+### 📣 It reaches out to you
+Scheduled and event-driven proactive wake-ups with disturbance gating: quiet hours, minimum intervals, content dedup. When it has something worth saying, the message lands right in your chat stream — and with notification permission granted, as a system notification too.
+
+### 🖐️ Interrupt anytime
+Stop mid-generation, steer with a follow-up, or preempt and redirect — no waiting for it to finish. Tool calls and plan changes pop approval cards; you decide.
+
+### 👁️ Generated means previewable
+Markdown, HTML, SVG, Mermaid and code blocks become preview cards automatically; click to open the side pane. HTML runs in a sandboxed iframe — its scripts can't touch your page or your data.
+
+### 🔒 Nothing leaves the browser
+Sessions, knowledge and proactive messages live in local IndexedDB. Your model key stays local and the browser talks to model APIs directly. No account, no backend, no middleman.
+
+### 🧠 Local knowledge base
+Drag in PDFs, Markdown or text files, or paste notes. Shared across sessions, with embedding search and an offline TF-IDF fallback.
+
+## Architecture
+
+![Architecture](docs/architecture.svg)
+
+The React UI talks through a wasm bridge to the core kernel (interview / proactive / agent / provider) compiled into the browser. Model APIs are called directly; persistence is IndexedDB. The repo also keeps an optional Go server mode as a compatibility fallback, but that's not the point — **the browser is the entire runtime**.
+
+## Quick start
+
+Requires Go 1.27+ and Node.js.
 
 ```bash
-cat > .env <<'EOF'
-BASE_URL=<your-openai-compatible-endpoint>
-API_KEY=sk-xxx
-MODEL=your_default_model
-MODELS=backup_model_1,backup_model_2
-EOF
-
-go run ./cmd/flintway-web
+cd frontend
+npm install
+node scripts/build-wasm.mjs   # compile the core kernel to public/flintway.wasm
+npm run dev                    # local development
 ```
 
-Listens on `127.0.0.1:8080` by default. Or run with Docker:
+Production is pure static hosting:
 
 ```bash
-docker build -t flintway-web .
-docker run --rm -p 8080:8080 \
-  -e BASE_URL=<your-openai-compatible-endpoint> \
-  -e API_KEY=sk-xxx \
-  -e MODEL=your_default_model \
-  -e FLINTWAY_API_TOKEN=change-me \
-  flintway-web
+cd frontend
+node scripts/build-wasm.mjs
+npm run build                  # output in dist/ — host it anywhere static
 ```
 
-## Capabilities
+Open the page, enter your model API endpoint and key in settings (stored locally only), and start chatting.
 
-| Capability | Details |
-| :--- | :--- |
-| **Zero-Blast-Radius Toolset** | Ships only read-only and external retrieval tools (`web_search`, SSRF-guarded `web_fetch`, `search_knowledge`, `web_time`) with zero local file writes, shell execution, or Git access. |
-| **Persistent RAG Knowledge Base** | Drag-and-drop PDF / Markdown / TXT or paste notes in the right workbench to share across sessions. Persists extracted text to `knowledge.json`, supports OpenAI-compatible embeddings with automatic offline **TF-IDF** fallback, and offers a "KB Priority" toggle. |
-| **Sandboxed Artifact Preview** | Collapsible right pane with type filters (Web / Charts / Tables / Code), fullscreen mode, and CSV/file download. HTML / SVG / Mermaid render inside a strict `sandbox="allow-scripts"` iframe and auto-open only for visual output. |
-| **Offline Single-File Export** | Export conversations purely on the client as a self-contained `.html` share page (light/dark theme, collapsible reasoning, code copy, print styles) or `.md`, with toggles to hide reasoning and images. |
-| **Multimodal & Single Binary** | Drag-and-drop or `Ctrl+V` images and documents with pure-Go PDF extraction. React 19 UI is embedded via `go:embed` into a single Go binary alongside a non-root multi-stage `Dockerfile`. |
+> Optional compatibility mode: the repo retains a Go server compatibility layer (`internal/server`) for scenarios that need a server-side proxy. The default and recommended form is always browser wasm.
 
-## Security Boundaries
+## Who it's for / not for
 
-| Layer | Enforcement |
-| :--- | :--- |
-| **No Local Side-Effects** | Runs in `readonly` mode; local write/edit/delete, shell, Git tools, and filesystem APIs are removed. |
-| **SSRF Protection** | `web_fetch` blocks loopback, link-local, and private IPv4/IPv6 ranges by default (`HTTP_ALLOW_PRIVATE_NETWORK=1` for trusted LANs). |
-| **Iframe Isolation** | Artifact previews enforce `sandbox="allow-scripts"` without `allow-same-origin`, isolating cookies and host APIs. |
-| **Loopback & Auth** | Binds to `127.0.0.1:8080` by default; enforces `Host` / `Origin` checks and optional `FLINTWAY_API_TOKEN` Bearer auth. |
+**For**: anyone who wants a zero-deployment agent, people who want data to stay on their machine, beginners who benefit from guided requirement interviews, developers embedding an agent into a static site.
 
-## Configuration
+**Not for**: background operation or push after the page closes (that's the desktop app's job), multi-user team products with accounts, or heavy coding tasks needing local file/shell tools (the web toolset is deliberately read-only, zero blast radius).
 
-| Env Variable | Default | Description |
-| :--- | :--- | :--- |
-| `HOST` / `PORT` | `127.0.0.1` / `8080` | Bind address and port (warns if non-loopback without token) |
-| `FLINTWAY_API_TOKEN` | `""` | Bearer token protecting `/api/*` |
-| `FLINTWAY_ALLOWED_ORIGINS` | `""` | Comma-separated allowed CORS `Origin` list |
-| `FLINTWAY_KB_FILE` | `<UserConfigDir>/flintway/knowledge.json` | Persistent global RAG knowledge file path |
-| `RAG_FORCE_TFIDF` | `0` | Set to `1` to force offline TF-IDF without calling `/v1/embeddings` |
-| `HTTP_ALLOW_PRIVATE_NETWORK` | `0` | Set to `1` only in trusted local environments to allow private-IP fetches |
+## Known limitations
 
-See [API Call Spec](docs/API_CALL_SPEC.md) for REST/SSE endpoints and [Design](docs/DESIGN.md) for architecture boundaries.
+Stated plainly:
+
+- **wasm size**: the kernel bundles three model SDKs — about 60MB of wasm (~11MB gzipped). First load pays the download and compile; afterwards the browser cache handles it. Slimming (splitting core providers per vendor) is planned.
+- **Proactive boundary**: triggers only run while the page is open; closing it stops everything, with no background push. That's inherent to a pure-browser form.
+- **Refresh recovery**: interview cards don't auto-restore after refresh yet (progress is persisted; restore logic pending); proactive history doesn't reappear after refresh.
+- **Preview details**: inline previews have a fixed height with internal scrolling; preview cards are extracted from assistant content only.
 
 ## Development
 
 ```bash
 go vet ./...
-go build ./...
-go test ./... -count=1
-
-cd frontend && npm install && npm run build
+go test ./internal/...
+GOOS=js GOARCH=wasm go build ./wasm
+cd frontend && npx tsc -b && npm run build
 ```
 
 ## License

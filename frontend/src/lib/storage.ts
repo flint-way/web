@@ -45,6 +45,23 @@ export interface StoredModelStoreData {
   }>;
 }
 
+/** proactive 补投消息（后端 ProactiveMessage，at 为 unix 秒），前端只做不透明回注。 */
+export interface StoredProactiveMessage {
+  id: string;
+  title: string;
+  body: string;
+  at: number;
+}
+
+/** proactive 配置（后端 ProactiveConfig），前端只做不透明回注。 */
+export interface StoredProactiveConfig {
+  quiet_start: number;
+  quiet_end: number;
+  min_interval_sec: number;
+  interval_sec: number;
+  enabled: boolean;
+}
+
 export interface InitialHydrationPayload {
   sessions: StoredSession[];
   archivedIds: string[];
@@ -52,6 +69,10 @@ export interface InitialHydrationPayload {
   modelStore?: StoredModelStoreData;
   systemPrompt?: string;
   settings?: WebRuntimeSettings;
+  // 交互兼容水合（与 wasm initPayload 字段一一对应，缺省则后端内存存储）
+  interviews?: unknown;
+  proactiveMessages?: StoredProactiveMessage[];
+  proactiveConfig?: StoredProactiveConfig;
 }
 
 interface StorageBackend {
@@ -231,6 +252,29 @@ export function handlePersist(kind: string, key: string, valueJSON: string): Pro
         }
         break;
       }
+      // 交互兼容：复用 config store（key 即 kind），无需升 DB 版本。
+      // 内容为后端快照，前端不解析结构、只原样存取回注。
+      case 'interviews': {
+        const interviewsVal = parseValueJSON<unknown>(valueJSON);
+        if (interviewsVal !== undefined) {
+          await backend.put('config', interviewsVal, 'interviews');
+        }
+        break;
+      }
+      case 'proactive_messages': {
+        const messagesVal = parseValueJSON<StoredProactiveMessage[]>(valueJSON);
+        if (Array.isArray(messagesVal)) {
+          await backend.put('config', messagesVal, 'proactive_messages');
+        }
+        break;
+      }
+      case 'proactive_config': {
+        const configVal = parseValueJSON<StoredProactiveConfig>(valueJSON);
+        if (configVal) {
+          await backend.put('config', configVal, 'proactive_config');
+        }
+        break;
+      }
       default:
         break;
     }
@@ -250,15 +294,27 @@ export function flushPersistQueue(): Promise<void> {
 export async function loadInitialPayload(): Promise<InitialHydrationPayload> {
   await flushPersistQueue();
   const backend = await getBackend();
-  const [sessions, archivedIds, knowledgeDocs, modelStore, systemPrompt, settings] =
-    await Promise.all([
-      backend.getAll<StoredSession>('sessions'),
-      backend.get<string[]>('config', 'archived'),
-      backend.get<StoredKnowledgeDoc[]>('knowledge', 'docs'),
-      backend.get<StoredModelStoreData>('models', 'store'),
-      backend.get<string>('config', 'prompt'),
-      backend.get<WebRuntimeSettings>('config', 'settings'),
-    ]);
+  const [
+    sessions,
+    archivedIds,
+    knowledgeDocs,
+    modelStore,
+    systemPrompt,
+    settings,
+    interviews,
+    proactiveMessages,
+    proactiveConfig,
+  ] = await Promise.all([
+    backend.getAll<StoredSession>('sessions'),
+    backend.get<string[]>('config', 'archived'),
+    backend.get<StoredKnowledgeDoc[]>('knowledge', 'docs'),
+    backend.get<StoredModelStoreData>('models', 'store'),
+    backend.get<string>('config', 'prompt'),
+    backend.get<WebRuntimeSettings>('config', 'settings'),
+    backend.get<unknown>('config', 'interviews'),
+    backend.get<StoredProactiveMessage[]>('config', 'proactive_messages'),
+    backend.get<StoredProactiveConfig>('config', 'proactive_config'),
+  ]);
 
   const payload: InitialHydrationPayload = {
     sessions: Array.isArray(sessions) ? sessions : [],
@@ -268,5 +324,8 @@ export async function loadInitialPayload(): Promise<InitialHydrationPayload> {
   if (modelStore) payload.modelStore = modelStore;
   if (typeof systemPrompt === 'string') payload.systemPrompt = systemPrompt;
   if (settings) payload.settings = settings;
+  if (interviews !== undefined && interviews !== null) payload.interviews = interviews;
+  if (Array.isArray(proactiveMessages)) payload.proactiveMessages = proactiveMessages;
+  if (proactiveConfig) payload.proactiveConfig = proactiveConfig;
   return payload;
 }

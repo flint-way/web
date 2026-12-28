@@ -32,6 +32,9 @@ func decodeJSONPayload(payloadJSON string, dst any) error {
 }
 
 func (b *wasmBridge) handleCall(ctx context.Context, method, payloadJSON string) (any, error) {
+	if data, handled, err := b.handleInteractionCall(ctx, method, payloadJSON); handled {
+		return data, err
+	}
 	switch method {
 	case "meta.get":
 		return b.metaPayload(), nil
@@ -385,10 +388,14 @@ func (b *wasmBridge) handleCall(ctx context.Context, method, payloadJSON string)
 		target := b.getActiveRunner(req.SessionID)
 		mode := strings.ToLower(strings.TrimSpace(req.Mode))
 		var item agent2.QueuedInput
-		var steered bool
+		var steered, preempted bool
 		switch mode {
 		case "", string(agent2.InputModeSteer):
 			item, steered = target.Steer(req.Message, req.Attachments)
+		case string(agent2.InputModePreempt):
+			// 主人模式抢占：立即打断当前输出/审批/只读工具并清旧队列。
+			item, preempted = target.Preempt(req.Message, req.Attachments)
+			steered = preempted
 		case string(agent2.InputModeInject), string(agent2.InputModeFollowUp):
 			item, _ = target.Enqueue(agent2.EnqueueRequest{
 				Message:     req.Message,
@@ -399,10 +406,11 @@ func (b *wasmBridge) handleCall(ctx context.Context, method, payloadJSON string)
 			return nil, fmt.Errorf("不支持的队列模式")
 		}
 		return map[string]any{
-			"queued":  target.QueuedCount(),
-			"id":      item.ID,
-			"mode":    item.Mode,
-			"steered": steered,
+			"queued":    target.QueuedCount(),
+			"id":        item.ID,
+			"mode":      item.Mode,
+			"steered":   steered,
+			"preempted": preempted,
 		}, nil
 	case "chat.clearQueue":
 		var req struct {
@@ -455,6 +463,7 @@ func (b *wasmBridge) handleCall(ctx context.Context, method, payloadJSON string)
 			}
 			if run.runner != nil {
 				run.runner.Interrupt("用户停止生成")
+				run.runner.ClearQueuedInputs()
 			}
 		}
 		return map[string]any{"ok": true, "stopped": stopped, "session_id": sid}, nil
@@ -977,45 +986,10 @@ func (b *wasmBridge) handleKnowledgeSearch(ctx context.Context, rawQuery string,
 	return map[string]any{"results": hits}, nil
 }
 
-func (b *wasmBridge) newStreamInteractionHandler(reqCtx context.Context, send func(eventName string, payload any)) agent2.InteractionHandler {
-	return agent2.InteractionFuncs{
-		OnAskUser: func(askCtx context.Context, askReq agent2.AskUserRequest) (agent2.AskUserResponse, error) {
-			aid := fmt.Sprintf("ask_%d", b.confirmID.Add(1))
-			ch := make(chan agent2.AskUserResponse, 1)
-			b.confirmMu.Lock()
-			b.askUsers[aid] = ch
-			b.confirmMu.Unlock()
-
-			if send != nil {
-				send("ask_user", map[string]any{
-					"ask_id":    aid,
-					"questions": askReq.Questions,
-				})
-			}
-			cleanup := func() {
-				b.confirmMu.Lock()
-				delete(b.askUsers, aid)
-				b.confirmMu.Unlock()
-			}
-			var reqDone <-chan struct{}
-			if reqCtx != nil {
-				reqDone = reqCtx.Done()
-			}
-			select {
-			case resp := <-ch:
-				return resp, nil
-			case <-askCtx.Done():
-				cleanup()
-				return agent2.AskUserResponse{}, askCtx.Err()
-			case <-reqDone:
-				cleanup()
-				return agent2.AskUserResponse{}, reqCtx.Err()
-			case <-time.After(10 * time.Minute):
-				cleanup()
-				return agent2.AskUserResponse{}, fmt.Errorf("等待用户回答超时")
-			}
-		},
-	}
+// newStreamInteractionHandler 委托 interaction.go 的完整三通道实现
+// （confirm/plan/ask），事件投递到当前聊天流。
+func (b *wasmBridge) newStreamInteractionHandler(runner *agent2.Agent, reqCtx context.Context, send func(eventName string, payload any)) agent2.InteractionHandler {
+	return b.streamInteractionHandler(runner, reqCtx, send)
 }
 
 func (b *wasmBridge) acquireSessionRunner(
@@ -1064,7 +1038,7 @@ func (b *wasmBridge) acquireSessionRunner(
 			return nil, func() {}, err
 		}
 	}
-	runner.SetInteractionHandler(b.newStreamInteractionHandler(reqCtx, send))
+	runner.SetInteractionHandler(b.newStreamInteractionHandler(runner, reqCtx, send))
 
 	runEntry := &activeStreamRun{runner: runner, cancel: cancel}
 	if sid != "" {

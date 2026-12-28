@@ -62,6 +62,7 @@ export function RightWorkbench() {
           <div className="flex items-center gap-1">
             <button
               type="button"
+              aria-pressed={!isKnowledge}
               onClick={() => setWorkbenchTab('artifact')}
               className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
                 !isKnowledge
@@ -74,6 +75,7 @@ export function RightWorkbench() {
             </button>
             <button
               type="button"
+              aria-pressed={isKnowledge}
               onClick={() => setWorkbenchTab('knowledge')}
               className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
                 isKnowledge
@@ -88,6 +90,7 @@ export function RightWorkbench() {
           <button
             type="button"
             onClick={() => setRightOpen(false)}
+            aria-label="收起右侧面板"
             title="收起右侧面板"
             className="shrink-0 rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
           >

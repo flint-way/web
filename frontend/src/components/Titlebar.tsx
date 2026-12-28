@@ -194,7 +194,7 @@ export function Titlebar() {
   };
 
   return (
-    <header className="titlebar flex h-12 sm:h-11 shrink-0 items-center justify-between bg-[var(--bg-base)]/90 backdrop-blur-md px-2.5 sm:px-3.5 select-none">
+    <header className="titlebar flex h-12 sm:h-11 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-base)]/90 backdrop-blur-md px-2.5 sm:px-3.5 select-none">
       <div className="flex min-w-0 items-center gap-1 sm:gap-2">
         <button
           type="button"
@@ -227,7 +227,7 @@ export function Titlebar() {
           className="fw-logo-trigger group flex items-center gap-1.5 shrink-0 px-1 py-1 text-[var(--text-primary)] transition-opacity hover:opacity-90 cursor-pointer"
         >
           <FlintLogo className="h-5 w-5" animated interactive />
-          <span className="hidden min-[390px]:inline text-xs font-semibold tracking-wider text-[var(--text-primary)]">
+          <span className="hidden min-[390px]:inline text-[13px] font-semibold tracking-wide text-[var(--text-primary)]">
             Flintway
           </span>
         </button>
@@ -285,7 +285,7 @@ export function Titlebar() {
                 title="导出独立 HTML 分享页或 Markdown"
                 className="group inline-flex h-9 w-9 sm:h-8 sm:w-auto items-center justify-center gap-1.5 rounded-xl sm:px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
               >
-                <IconExport className="fw-icon-pop h-4 w-4 text-sky-600/85 dark:text-sky-400/85" />
+                <IconExport className="fw-icon-pop h-4 w-4 text-[var(--text-muted)] group-hover:text-[var(--accent)]" />
                 <span className="hidden md:inline">导出</span>
               </button>
             </PopoverTrigger>
@@ -359,11 +359,11 @@ export function Titlebar() {
           className={cn(
             'group inline-flex h-9 w-9 sm:h-8 sm:w-auto items-center justify-center gap-1.5 rounded-xl sm:px-2.5 text-xs font-medium transition-colors cursor-pointer',
             rightOpen && workbenchTab === 'knowledge'
-              ? 'bg-violet-500/12 text-violet-600 dark:text-violet-400'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
           )}
         >
-          <IconKnowledge className="fw-icon-pop h-4 w-4 text-violet-600/85 dark:text-violet-400/85" />
+          <IconKnowledge className="fw-icon-pop h-4 w-4 text-[var(--text-muted)] group-hover:text-[var(--accent)]" />
           <span className="hidden sm:inline">知识库</span>
         </button>
 
@@ -378,7 +378,7 @@ export function Titlebar() {
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
           )}
         >
-          <IconArtifact className="fw-icon-pop h-4 w-4 text-[var(--accent)]" />
+          <IconArtifact className="fw-icon-pop h-4 w-4 text-[var(--text-muted)] group-hover:text-[var(--accent)]" />
           <span className="hidden sm:inline">Artifact</span>
           {hasArtifacts && !(rightOpen && workbenchTab !== 'knowledge') && (
             <span className="absolute right-1.5 top-1.5 sm:static h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
