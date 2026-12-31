@@ -11,164 +11,19 @@
  * 类型与 core/presenter 的 JSON 字段一一对应，改口径先改 core。
  */
 
-export interface PresenterRef {
-  kind: string;
-  id: string;
-  preview?: string;
-  size_bytes?: number;
-  missing?: boolean;
-}
-
-export type ApprovalKind = 'tool' | 'plan';
-export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'timed_out' | 'cancelled';
-
-export interface PendingApproval {
-  id: string;
-  kind: ApprovalKind;
-  tool_name?: string;
-  title: string;
-  summary?: string;
-  args_ref?: PresenterRef;
-  risk_tier?: string;
-  rememberable?: boolean;
-  status: ApprovalStatus;
-  reason?: string;
-  remembered?: boolean;
-  requested_at?: string;
-  expires_at?: string;
-  resolved_at?: string;
-}
-
-export type InputMode = 'steer' | 'inject' | 'followup' | 'preempt';
-export type QueuedStatus = 'queued' | 'consumed' | 'deferred' | 'cleared';
-
-export interface QueuedItem {
-  id: string;
-  mode: InputMode;
-  ref?: PresenterRef;
-  attachment_refs?: PresenterRef[];
-  status: QueuedStatus;
-  consumed_how?: 'steered' | 'injected' | 'preempted';
-  queued_at?: string;
-  resolved_at?: string;
-}
-
-export interface PreemptState {
-  at?: string;
-  step?: number;
-  consumed_ids?: string[];
-  discarded_partial?: boolean;
-  cleared_queue_count?: number;
-}
-
-export type StepStatus = 'pending' | 'in_progress' | 'done' | 'failed' | 'skipped';
-
-export interface StepNode {
-  id: string;
-  parent_id?: string;
-  parent_missing?: boolean;
-  title: string;
-  status: StepStatus;
-  detail_ref?: PresenterRef;
-  updated_at?: string;
-}
-
-export interface ErrorCard {
-  id: string;
-  category: string;
-  title: string;
-  suggestion?: string;
-  detail_ref?: PresenterRef;
-  status_code?: number;
-  retryable?: boolean;
-  status: 'active' | 'retried' | 'dismissed';
-  raised_at?: string;
-  resolved_at?: string;
-}
-
-export interface AskQuestion {
-  id: string;
-  question: string;
-  options?: string[];
-  multi_select?: boolean;
-}
-
-export interface AskCard {
-  id: string;
-  questions: AskQuestion[];
-  status: 'pending' | 'answered' | 'cancelled';
-  answers?: Record<string, string>;
-  asked_at?: string;
-  answered_at?: string;
-}
-
-export interface ReasoningFold {
-  ref?: PresenterRef;
-  present?: boolean;
-  folded: boolean;
-}
-
-export interface TurnMeta {
-  session_id?: string;
-  turn_id?: string;
-  run_id?: string;
-  phase: string;
-  outcome: string;
-  step?: number;
-  max_step?: number;
-  user_ref?: PresenterRef;
-  assistant_ref?: PresenterRef;
-  reasoning: ReasoningFold;
-  preempt?: PreemptState;
-  interrupted?: boolean;
-  interrupt_reason?: string;
-  deferred_reason?: string;
-  started_at?: string;
-  finished_at?: string;
-}
-
-export interface TurnView extends TurnMeta {
-  revision: number;
-  approvals?: PendingApproval[];
-  queue?: QueuedItem[];
-  steps?: StepNode[];
-  errors?: ErrorCard[];
-  asks?: AskCard[];
-  updated_at?: string;
-}
-
-export interface TurnViewSnapshot extends Omit<TurnView, 'revision' | 'updated_at'> {
-  schema_version: number;
-  revision?: number;
-  tombstone?: boolean;
-  deleted_at?: string;
-}
-
-export interface PresenterPatch {
-  revision: number;
-  op: 'upsert' | 'remove' | 'meta';
-  entity: 'turn' | 'approval' | 'queued' | 'step' | 'error' | 'ask';
-  id?: string;
-  meta?: TurnMeta;
-  approval?: PendingApproval;
-  queued?: QueuedItem;
-  step?: StepNode;
-  error?: ErrorCard;
-  ask?: AskCard;
-}
-
-/** 与 core agent.PresenterUpdate 同契约。 */
-export interface PresenterUpdate {
-  session_id?: string;
-  turn_id?: string;
-  run_id?: string;
-  revision: number;
-  reset?: boolean;
-  view?: TurnView;
-  patches?: PresenterPatch[];
-  snapshot?: TurnViewSnapshot;
-  err?: string;
-}
+// P4：契约类型由 core Go 类型生成（presenter.gen.ts，与
+// core/app 字节一致），本文件只保留归约/选择器逻辑。
+import type {
+  AskCard, PendingApproval, PresenterRef, PresenterUpdate, QueuedItem,
+  StepNode, TurnView, TurnViewSnapshot,
+} from './presenter.gen';
+export type {
+  ApprovalKind, ApprovalStatus, AskCard, AskQuestion, AskStatus, ConsumedHow,
+  ErrorCard, ErrorCategory, ErrorStatus, InputMode, PatchEntity, PatchOp,
+  PendingApproval, PreemptState, PresenterPatch, PresenterRef, PresenterUpdate,
+  QueuedItem, QueuedStatus, ReasoningFold, RefKind, RiskTier, StepNode,
+  StepStatus, TurnMeta, TurnOutcome, TurnPhase, TurnView, TurnViewSnapshot,
+} from './presenter.gen';
 
 export function emptyTurnView(sessionId = '', turnId = ''): TurnView {
   return {
@@ -261,7 +116,16 @@ function normalizeView(view: TurnView): TurnView {
  * TurnViewSnapshot.Restore 默认语义一致。
  */
 export function restoreSnapshot(snap: TurnViewSnapshot): TurnView {
-  const view = normalizeView({ ...snap, revision: snap.revision || 0 });
+  // 快照 phase/outcome 可选、活视图必填：缺失按 core Restore
+  // 默认（idle/completed）补齐，不把 schema_version 等快照
+  // 专属字段带进活投影。
+  const { schema_version: _sv, tombstone: _tb, deleted_at: _da, ...rest } = snap;
+  const view = normalizeView({
+    ...rest,
+    revision: snap.revision || 0,
+    phase: snap.phase || 'idle',
+    outcome: snap.outcome || 'completed',
+  });
   view.approvals = (view.approvals || []).map((a) =>
     a.status === 'pending'
       ? { ...a, status: 'cancelled' as const, reason: a.reason || '重启恢复：原工具调用已失效' }
@@ -270,8 +134,6 @@ export function restoreSnapshot(snap: TurnViewSnapshot): TurnView {
   view.asks = (view.asks || []).map((a) =>
     a.status === 'pending' ? { ...a, status: 'cancelled' as const } : a
   );
-  if (!view.phase) view.phase = 'idle';
-  if (!view.outcome) view.outcome = 'completed';
   return view;
 }
 

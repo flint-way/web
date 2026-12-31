@@ -3,8 +3,7 @@ module github.com/flint-way/web
 go 1.27.3
 
 require (
-	github.com/charmbracelet/log v1.0.0
-	github.com/flint-way/core v0.0.0-20261231005254-4ee14457c1c8
+	github.com/flint-way/core v0.0.0-20261231013652-1c5e71643164
 	github.com/joho/godotenv v1.5.1
 )
 
@@ -17,6 +16,7 @@ require (
 	github.com/bytedance/sonic/loader v0.5.0 // indirect
 	github.com/charmbracelet/colorprofile v0.4.1 // indirect
 	github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834 // indirect
+	github.com/charmbracelet/log v1.0.0 // indirect
 	github.com/charmbracelet/x/ansi v0.11.4 // indirect
 	github.com/charmbracelet/x/cellbuf v0.0.14 // indirect
 	github.com/charmbracelet/x/term v0.2.2 // indirect

@@ -2,11 +2,10 @@ package runtime
 
 import (
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/charmbracelet/log"
 )
 
 // ToolsConfig 工具开关配置（tools_config.json）。
@@ -36,10 +35,10 @@ func LoadToolsConfig(workDir, explicitPath string) *ToolsConfig {
 		}
 		var cfg ToolsConfig
 		if err := json.Unmarshal(data, &cfg); err != nil {
-			log.Warn("工具开关配置解析失败，已忽略", "path", p, "err", err)
+			slog.Warn("工具开关配置解析失败，已忽略", "path", p, "err", err)
 			continue
 		}
-		log.Info("已加载工具开关配置", "path", p, "disabled", len(cfg.Disabled), "riskyOverride", cfg.Risky != nil)
+		slog.Info("已加载工具开关配置", "path", p, "disabled", len(cfg.Disabled), "riskyOverride", cfg.Risky != nil)
 		return &cfg
 	}
 	return &ToolsConfig{}

@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -11,7 +12,6 @@ import (
 	agent2 "github.com/flint-way/core/agent"
 	"github.com/flint-way/core/tool"
 
-	"github.com/charmbracelet/log"
 	"github.com/joho/godotenv"
 )
 
@@ -24,7 +24,7 @@ func NewAgent(ctx context.Context, opts Options) (*agent2.Agent, error) {
 
 	allowPrivateNet := strings.TrimSpace(os.Getenv("HTTP_ALLOW_PRIVATE_NETWORK")) == "1"
 	if err := ag.EnableModelStore(""); err != nil {
-		log.Warn("模型持久化配置加载失败，将仅使用环境变量模型配置", "err", err)
+		slog.Warn("模型持久化配置加载失败，将仅使用环境变量模型配置", "err", err)
 	}
 	if opts.WorkDir != "" {
 		ag.WorkDir = opts.WorkDir
@@ -36,7 +36,7 @@ func NewAgent(ctx context.Context, opts Options) (*agent2.Agent, error) {
 	toolsCfg := LoadToolsConfig(ag.WorkDir, os.Getenv("TOOLS_CONFIG"))
 	if opts.EnableMemory {
 		if err := ag.EnableMemorySupport(""); err != nil {
-			log.Warn("记忆功能初始化失败，将以无记忆模式运行", "err", err)
+			slog.Warn("记忆功能初始化失败，将以无记忆模式运行", "err", err)
 		}
 	}
 	// 默认初始化内存 RAGStore（无 Embedding Key 时自动降级为离线 TF-IDF），供全局持久知识库实时增量索引与检索。
@@ -53,7 +53,7 @@ func NewAgent(ctx context.Context, opts Options) (*agent2.Agent, error) {
 			ragCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			if err := ag.EnableRAGSupport(ragCtx, ""); err != nil {
-				log.Warn("RAG 后台异步初始化失败，将以无目录知识库模式运行", "err", err)
+				slog.Warn("RAG 后台异步初始化失败，将以无目录知识库模式运行", "err", err)
 			}
 		}()
 	}
