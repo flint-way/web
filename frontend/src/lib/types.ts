@@ -117,6 +117,8 @@ export interface AssistantTurnData {
   toolGroups: ToolGroup[];
   retries: RetryNotice[];
   status: 'streaming' | 'done' | 'error' | 'aborted';
+  /** 被主人模式插话/抢占打断（status 为 aborted，区别于用户手动停止）。 */
+  interrupted?: boolean;
   error?: string;
   startedAt: number;
   finishedAt?: number;

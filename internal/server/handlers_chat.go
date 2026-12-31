@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	agent2 "github.com/flint-way/core/agent"
+	"github.com/flint-way/web/internal/presenterwire"
 )
 
 func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
@@ -227,6 +228,12 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	}
 	defer releaseRunner()
 
+	// presenter 投影：与 wasm 形态同契约（事件名 presenter）。
+	unsubPresenter := presenterwire.Attach(runner, func(name string, payload any) {
+		sendEvent(name, payload)
+	})
+	defer unsubPresenter()
+
 	var streamID uint64
 	if runner == s.agent {
 		streamID = s.bindActiveStream(r.Context(), sendEvent)
@@ -254,7 +261,11 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 			sendEvent("steps", map[string]interface{}{"steps": ev.Data})
 		case agent2.EventInputInjected:
 			if in, ok := ev.Data.(agent2.QueuedInput); ok {
+				// mode 供前端区分打断（steer/preempt）与正常排队注入
+				// （inject/followup），前者上一轮须标记「已被打断」。
 				sendEvent("injected", map[string]interface{}{
+					"id":          in.ID,
+					"mode":        in.Mode,
 					"message":     in.Message,
 					"attachments": in.Attachments,
 				})

@@ -32,6 +32,12 @@ import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { ComposerDock } from '@/components/ComposerDock';
 import { InterviewCard } from '@/components/InterviewCard';
 import { ConfirmCard, PlanApprovalCard, ProactiveCard } from '@/components/ApprovalCards';
+import {
+  deferredQueue,
+  flattenSteps,
+  refPreview,
+  stepProgress,
+} from '@/lib/presenter';
 import { FlintLogo } from '@/components/FlintLogo';
 import {
   heroKnowledgeUrl,
@@ -402,11 +408,20 @@ function ProcessTimeline({ data }: { data: AssistantTurnData }) {
         ? `深度思考中，已用时 ${fmtZhElapsed(elapsedMs)}`
         : '深度思考中…';
     }
+    if (data.interrupted) {
+      return elapsedMs >= 1000 ? `已被打断，用时 ${fmtZhElapsed(elapsedMs)}` : '已被打断';
+    }
+    if (data.status === 'aborted') {
+      return elapsedMs >= 1000 ? `已停止生成，用时 ${fmtZhElapsed(elapsedMs)}` : '已停止生成';
+    }
+    if (data.status === 'error') {
+      return elapsedMs >= 1000 ? `执行出错，用时 ${fmtZhElapsed(elapsedMs)}` : '执行出错';
+    }
     if (elapsedMs >= 1000) {
       return `已完成，用时 ${fmtZhElapsed(elapsedMs)}`;
     }
     return '已完成分析';
-  }, [isWorking, activeGroup, elapsedMs]);
+  }, [isWorking, activeGroup, elapsedMs, data.interrupted, data.status]);
 
   return (
     <div className="mb-3">
@@ -437,7 +452,9 @@ function ProcessTimeline({ data }: { data: AssistantTurnData }) {
             <div className="space-y-2">
               <div className="flex items-center gap-2 text-[var(--text-muted)]">
                 <Atom className={cn('h-3.5 w-3.5 shrink-0', isWorking && 'animate-spin [animation-duration:6s] text-[var(--accent)]')} />
-                <span>{isWorking ? '正在分析…' : '已完成分析'}</span>
+                <span>
+                  {isWorking ? '正在分析…' : data.interrupted ? '分析已被打断' : '已完成分析'}
+                </span>
               </div>
               <div className="max-h-72 overflow-y-auto border-l-2 border-[var(--border-subtle)]/90 pl-3 whitespace-pre-wrap text-[12.5px] leading-[1.68] text-[var(--text-muted)]/85">
                 {data.reasoning}
@@ -904,7 +921,9 @@ function AssistantBubble({ data }: { data: AssistantTurnData }) {
         )}
 
         {data.status === 'aborted' && (
-          <div className="text-[11px] text-[var(--text-muted)]">已停止生成</div>
+          <div className="text-[11px] text-[var(--text-muted)]">
+            {data.interrupted ? '已被打断，已切换至新回答' : '已停止生成'}
+          </div>
         )}
 
         {/* Actions */}
@@ -946,6 +965,8 @@ function AssistantBubble({ data }: { data: AssistantTurnData }) {
 export function ChatPane() {
   const {
     liveSteps,
+    presenterView,
+    presenterDegraded,
     entries,
     currentSessionId,
     currentModel,
@@ -1020,7 +1041,8 @@ export function ChatPane() {
         </div>
       )}
 
-      {/* Live Steps Bar */}
+      {/* Live Steps Bar：presenter 步骤树投影（父子缩进、悬空降级为根、
+          skipped 不计进度总数）；无投影时 liveSteps 为旧事件兼容形状 */}
       {liveSteps.length > 0 && (
         <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-1.5">
           <button
@@ -1031,41 +1053,103 @@ export function ChatPane() {
             <span className="flex items-center gap-1.5">
               <ListTodo className="h-3.5 w-3.5 text-[var(--accent)]" />
               <span>
-                任务进度 ({liveSteps.filter((s) => s.status === 'done').length}/{liveSteps.length})
+                任务进度 ({stepProgress(presenterView ?? { steps: liveSteps }).done}/
+                {stepProgress(presenterView ?? { steps: liveSteps }).total})
               </span>
+              {presenterView?.outcome && presenterView.outcome !== 'running' && (
+                <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 text-[10px] text-[var(--text-muted)]">
+                  {presenterView.interrupted
+                    ? '已被打断'
+                    : presenterView.outcome === 'completed'
+                    ? '已完成'
+                    : presenterView.outcome}
+                </span>
+              )}
             </span>
             {stepsOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
           </button>
           {stepsOpen && (
             <div className="mt-1.5 grid gap-1 pb-1">
-              {liveSteps.map((st, idx) => (
-                <div key={idx} className="flex items-center gap-2 text-xs">
+              {flattenSteps(presenterView ?? { steps: liveSteps }).map(({ step: st, depth }) => (
+                <div
+                  key={st.id}
+                  className="flex items-center gap-2 text-xs"
+                  style={{ paddingLeft: depth * 18 }}
+                >
                   {st.status === 'done' ? (
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" />
                   ) : st.status === 'in_progress' ? (
                     <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
                   ) : st.status === 'failed' ? (
                     <XCircle className="h-3.5 w-3.5 shrink-0 text-[var(--danger)]" />
+                  ) : st.status === 'skipped' ? (
+                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-[10px] text-[var(--text-muted)]">—</span>
                   ) : (
                     <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-[var(--border-strong)]" />
                   )}
                   <span
                     className={cn(
-                      st.status === 'done'
+                      st.status === 'done' || st.status === 'skipped'
                         ? 'text-[var(--text-muted)] line-through'
                         : st.status === 'in_progress'
                         ? 'font-medium text-[var(--text-primary)]'
                         : 'text-[var(--text-secondary)]'
                     )}
                   >
-                    {st.title || st.text || `步骤 ${idx + 1}`}
+                    {st.title || '未命名步骤'}
+                    {st.parent_missing && (
+                      <span className="ml-1.5 text-[10px] text-[var(--text-muted)]">（父步骤缺失，已按根步骤显示）</span>
+                    )}
                   </span>
                 </div>
               ))}
+              {deferredQueue(presenterView).length > 0 && (
+                <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  {deferredQueue(presenterView).length} 条排队消息本轮未消费
+                  {presenterView?.deferred_reason ? `（${presenterView.deferred_reason}）` : ''}
+                  ：「{refPreview(deferredQueue(presenterView)[0].ref)}」等，将在下一轮处理，不会静默丢失。
+                </div>
+              )}
+              {presenterDegraded && (
+                <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  投影降级：{presenterDegraded}（步骤/队列已回退旧事件渲染）
+                </div>
+              )}
             </div>
           )}
         </div>
       )}
+
+      {/* presenter 错误卡：失败必须出声，人话标题 + 建议 + 原始错误折叠 */}
+      {(presenterView?.errors || [])
+        .filter((e) => e.status === 'active')
+        .map((e) => (
+          <div
+            key={e.id}
+            className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2"
+          >
+            <div className="flex items-center gap-2 text-xs font-medium text-[var(--danger)]">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              {e.title}
+              {e.retryable && (
+                <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 text-[10px] text-[var(--text-muted)]">
+                  可重试
+                </span>
+              )}
+            </div>
+            {e.suggestion && (
+              <div className="mt-0.5 pl-5 text-[11px] text-[var(--text-secondary)]">{e.suggestion}</div>
+            )}
+            {refPreview(e.detail_ref) && (
+              <details className="mt-1 pl-5 text-[11px] text-[var(--text-muted)]">
+                <summary className="cursor-pointer">原始错误</summary>
+                <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono">
+                  {refPreview(e.detail_ref)}
+                </pre>
+              </details>
+            )}
+          </div>
+        ))}
 
       {/* Chat Scroll Area or Centered Editorial Empty State */}
       {visibleEntries.length === 0 && !hasInteractionCard ? (

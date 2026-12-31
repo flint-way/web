@@ -2,7 +2,18 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { extractToolFileTarget, toolBrief } from '@/lib/utils';
-import { mapHistoryMessages, readStoredJSON } from './helpers';
+import { isInterruptedInjection, mapHistoryMessages, readStoredJSON } from './helpers';
+import {
+  applyPresenterUpdate,
+  deferredQueue,
+  refPreview,
+  restoreSnapshot,
+  waitingQueue,
+  type PresenterUpdate,
+  type StepNode,
+  type TurnView,
+  type TurnViewSnapshot,
+} from '@/lib/presenter';
 import { useUIStore } from './uiStore';
 import { useWorkbenchStore } from './workbenchStore';
 import type {
@@ -16,7 +27,6 @@ import type {
   InterviewPlan,
   InterviewResponse,
   InterviewState,
-  LiveStep,
   MetricsData,
   PlanApprovalPayload,
   ProactiveMessageData,
@@ -38,12 +48,46 @@ interface SessionStreamState {
   queuedPreview: string;
   steered: boolean;
   pendingAsk: AskUserPayload | null;
+  /** 已收到 done 事件：侧栏「生成中」立即清除，不等流 Promise 收尾清理。 */
+  finished?: boolean;
+  /** presenter 投影（审批/排队/步骤/打断的语义状态源）。 */
+  presenterView?: TurnView | null;
+  /** 投影降级原因（归约 err / revision 跳号）：非空时 UI 标注并回旧渲染。 */
+  presenterDegraded?: string;
+  /** 队列条当前由投影驱动（区分本地 followup 队列）。 */
+  presenterQueueDriven?: boolean;
 }
 
 const MASTER_MODE_STORAGE_KEY = 'flintway_master_mode_map';
 const INTERVIEW_MODE_STORAGE_KEY = 'flintway_interview_mode';
 const PROACTIVE_SEEN_STORAGE_KEY = 'flintway_proactive_seen_ids';
 const PROACTIVE_CURSOR_STORAGE_KEY = 'flintway_proactive_cursor';
+const PRESENTER_SNAPSHOTS_STORAGE_KEY = 'flintway_presenter_snapshots';
+
+/** 轮次快照存浏览器本地供刷新/切回恢复历史投影；清缓存即丢（需桌面端跨设备）。 */
+function persistPresenterSnapshot(sessionKey: string, snap: TurnViewSnapshot) {
+  try {
+    const all = readStoredJSON<Record<string, TurnViewSnapshot>>(
+      PRESENTER_SNAPSHOTS_STORAGE_KEY,
+      {}
+    );
+    all[sessionKey] = snap;
+    const keys = Object.keys(all);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 20))) delete all[k];
+    localStorage.setItem(PRESENTER_SNAPSHOTS_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // 配额不足时放弃快照：实时投影不受影响，历史降级为消息记录
+  }
+}
+
+function readPresenterSnapshot(sessionKey: string): TurnView | null {
+  const all = readStoredJSON<Record<string, TurnViewSnapshot>>(
+    PRESENTER_SNAPSHOTS_STORAGE_KEY,
+    {}
+  );
+  const snap = all[sessionKey];
+  return snap ? restoreSnapshot(snap) : null;
+}
 
 /** confirm-plan 未返回 execution_prompt 时，按计划/需求单在前端合成执行指令。 */
 function synthesizeExecutionPrompt(
@@ -84,7 +128,10 @@ export interface ChatContextValue {
   masterMode: boolean;
   masterModeLocked: boolean;
   setMasterMode: (enabled: boolean) => void;
-  liveSteps: LiveStep[];
+  liveSteps: StepNode[];
+  /** 当前会话的 presenter 投影；null 表示旧后端/尚无投影（兼容渲染）。 */
+  presenterView: TurnView | null;
+  presenterDegraded: string;
   lastDryRun: DryRunEventData | null;
   attachments: Attachment[];
   setAttachments: React.Dispatch<React.SetStateAction<Attachment[]>>;
@@ -139,7 +186,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const [queuedPreview, setQueuedPreview] = useState('');
   const [steered, setSteered] = useState(false);
   const [lastDryRun, setLastDryRun] = useState<DryRunEventData | null>(null);
-  const [liveSteps, setLiveSteps] = useState<LiveStep[]>([]);
+  const [liveSteps, setLiveSteps] = useState<StepNode[]>([]);
+  const [presenterView, setPresenterView] = useState<TurnView | null>(null);
+  const [presenterDegraded, setPresenterDegraded] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [uploadingAttachments, setUploadingAttachments] = useState(false);
   const [useKnowledge, setUseKnowledge] = useState<boolean>(false);
@@ -273,11 +322,17 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   );
 
   const syncStreamingIds = useCallback(() => {
-    setStreamingSessionIds(Array.from(streamsRef.current.keys()));
+    setStreamingSessionIds(
+      Array.from(streamsRef.current.entries())
+        .filter(([, stream]) => !stream.finished)
+        .map(([key]) => key)
+    );
   }, []);
 
   useEffect(() => {
     const key = currentSessionId || '__default__';
+    // 切换对话时以 streamsRef 为准重同步，避免旧对话「生成中」状态滞后
+    syncStreamingIds();
     setAttachments([]);
     const active = streamsRef.current.get(key);
     if (active) {
@@ -286,15 +341,24 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       setQueuedCount(active.queuedCount);
       setQueuedPreview(active.queuedPreview);
       setSteered(active.steered);
+      setPresenterView(active.presenterView || null);
+      setPresenterDegraded(active.presenterDegraded || '');
+      setLiveSteps(active.presenterView?.steps || []);
     } else {
       setPendingAsk(null);
       setQueuedCount(0);
       setQueuedPreview('');
       setSteered(false);
+      // 无活跃流：从本地快照恢复上一轮历史投影（待处理审批已收口取消）
+      const restored = readPresenterSnapshot(key);
+      setPresenterView(restored);
+      setPresenterDegraded('');
+      setLiveSteps(restored?.steps || []);
     }
-  }, [currentSessionId, updateEntries]);
+  }, [currentSessionId, syncStreamingIds, updateEntries]);
 
   const loadSessionMessages = useCallback(async (id: string) => {
+    syncStreamingIds();
     const key = id || '__default__';
     // 同步更新 ref，避免 switchSession 后尚未重渲染时丢弃消息或漏接流式分片
     currentSessionIdRef.current = id;
@@ -305,12 +369,19 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       setQueuedCount(active.queuedCount);
       setQueuedPreview(active.queuedPreview);
       setSteered(active.steered);
+      setPresenterView(active.presenterView || null);
+      setPresenterDegraded(active.presenterDegraded || '');
+      setLiveSteps(active.presenterView?.steps || []);
       return;
     }
     setPendingAsk(null);
     setQueuedCount(0);
     setQueuedPreview('');
     setSteered(false);
+    const restored = readPresenterSnapshot(key);
+    setPresenterView(restored);
+    setPresenterDegraded('');
+    setLiveSteps(restored?.steps || []);
     try {
       const data = await api.getSessionMessages(id);
       if ((currentSessionIdRef.current || '__default__') !== key) return;
@@ -326,13 +397,16 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         updateEntries([]);
       }
     }
-  }, [updateEntries]);
+  }, [syncStreamingIds, updateEntries]);
 
   useEffect(() => {
     registerChatBridge({
       setEntries: updateEntries,
       clearLiveSteps: () => setLiveSteps([]),
-      isBusy: () => streamsRef.current.has(currentSessionIdRef.current || '__default__'),
+      isBusy: () => {
+        const stream = streamsRef.current.get(currentSessionIdRef.current || '__default__');
+        return Boolean(stream && !stream.finished);
+      },
       stopStreaming: () => {
         const sid = currentSessionIdRef.current;
         const key = sid || '__default__';
@@ -497,7 +571,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       const existingStream = streamsRef.current.get(streamKey);
       const sessionMasterMode = Boolean(masterModeMapRef.current[streamKey]);
 
-      if (existingStream) {
+      // 已收到 done 的流只剩收尾清理：新消息直接开新流，不能再往
+      // 正在结束的 runner 里 queueSteer（会被 ClearQueuedInputs 清掉而丢失）
+      if (existingStream && !existingStream.finished) {
         if (sessionMasterMode) {
           try {
             const res = await api.queueSteer(text, atts, streamSid || undefined);
@@ -536,7 +612,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       // 首次发送时锁定该对话的主人模式设置并持久化
       persistMasterMode(streamKey, sessionMasterMode);
 
-      const initialEntries = internal ? internal.seedEntries : entriesRef.current;
+      const initialEntries = internal
+        ? internal.seedEntries
+        : existingStream?.finished && (currentSessionIdRef.current || '__default__') !== streamKey
+          ? existingStream.entries
+          : entriesRef.current;
       let turnIdx = initialEntries.filter((e) => e.kind === 'user').length;
       const userId = `u_${Date.now()}`;
       let activeTurnId = `a_${Date.now()}`;
@@ -564,12 +644,19 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         setQueuedCount(initQueuedCount);
         setQueuedPreview(initQueuedPreview);
         setSteered(false);
+        setPresenterView(null);
+        setPresenterDegraded('');
+        setLiveSteps([]);
       }
 
       const applyStreamEntries = (updater: (prev: ChatEntry[]) => ChatEntry[]) => {
         const next = updater(state.entries);
         state.entries = next;
-        if ((currentSessionIdRef.current || '__default__') === streamKey) {
+        // 同一会话已开新流时，旧流的迟到更新不能覆盖新流的条目
+        if (
+          streamsRef.current.get(streamKey) === state &&
+          (currentSessionIdRef.current || '__default__') === streamKey
+        ) {
           updateEntries(next);
         }
       };
@@ -696,30 +783,96 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             break;
           }
           case 'steps':
-            if (Array.isArray(payload.steps) && (currentSessionIdRef.current || '__default__') === streamKey) {
-              setLiveSteps(payload.steps as LiveStep[]);
+            // 旧后端兼容：有 presenter 投影时步骤以投影为准，不被全量事件覆盖
+            if (
+              Array.isArray(payload.steps) &&
+              !state.presenterView &&
+              (currentSessionIdRef.current || '__default__') === streamKey
+            ) {
+              setLiveSteps(
+                (payload.steps as Array<{ title?: string; text?: string; status?: string }>).map(
+                  (st, i) => ({
+                    id: `step-${i}`,
+                    title: st.title || st.text || `步骤 ${i + 1}`,
+                    status: (st.status as StepNode['status']) || 'pending',
+                  })
+                )
+              );
             }
             break;
+          case 'presenter': {
+            const update = payload as unknown as PresenterUpdate;
+            const { view, gap } = applyPresenterUpdate(state.presenterView || null, update);
+            state.presenterView = view;
+            if (update.err) state.presenterDegraded = update.err;
+            else if (gap) state.presenterDegraded = '投影 revision 跳号，部分状态可能不完整';
+            if (update.snapshot) persistPresenterSnapshot(streamKey, update.snapshot);
+            if ((currentSessionIdRef.current || '__default__') === streamKey) {
+              setPresenterView(view);
+              setPresenterDegraded(state.presenterDegraded || '');
+              setLiveSteps(view.steps || []);
+              // 排队条由投影 waiting 队列驱动；本地 followup 队列（非主人
+              // 模式）不在 core 队列里，投影无等待项时不抢显示。
+              const waiting = waitingQueue(view);
+              const deferred = deferredQueue(view);
+              if (waiting.length > 0) {
+                state.presenterQueueDriven = true;
+                const head = waiting[0];
+                state.queuedCount = waiting.length;
+                state.queuedPreview =
+                  refPreview(head.ref) ||
+                  (head.attachment_refs?.length ? `[${head.attachment_refs.length} 个附件]` : '');
+                state.steered = head.mode === 'steer' || head.mode === 'preempt';
+                setQueuedCount(state.queuedCount);
+                setQueuedPreview(state.queuedPreview);
+                setSteered(state.steered);
+              } else if (state.presenterQueueDriven && !followUpQueuesRef.current.get(streamKey)?.length) {
+                state.presenterQueueDriven = false;
+                state.queuedCount = deferred.length;
+                state.queuedPreview = deferred.length ? refPreview(deferred[0].ref) : '';
+                state.steered = false;
+                setQueuedCount(state.queuedCount);
+                setQueuedPreview(state.queuedPreview);
+                setSteered(false);
+              }
+            }
+            break;
+          }
           case 'injected': {
             const msg = typeof payload.message === 'string' ? payload.message : '';
             const injAtts = (payload.attachments as Attachment[]) || [];
+            // steer/preempt 注入意味着上一轮被插话打断（可能正文为空），
+            // 不能标成 done 显示「已完成」；inject/followup 才是正常完成。
+            const preemptConsumed =
+              typeof payload.id === 'string' &&
+              Boolean(state.presenterView?.preempt?.consumed_ids?.includes(payload.id));
+            const interrupted =
+              preemptConsumed || isInterruptedInjection(payload.mode, sessionMasterMode);
             const finishedId = activeTurnId;
             const nextTurnId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
             activeTurnId = nextTurnId;
             turnIdx += 1;
             const injectedTurnIdx = turnIdx;
-            state.queuedCount = Math.max(0, state.queuedCount - 1);
-            if (state.queuedCount === 0) state.queuedPreview = '';
-            if ((currentSessionIdRef.current || '__default__') === streamKey) {
-              setQueuedCount(state.queuedCount);
-              setQueuedPreview(state.queuedPreview);
+            // 有投影时队列计数由 presenter waiting 队列驱动，这里不重复扣减
+            if (!state.presenterView) {
+              state.queuedCount = Math.max(0, state.queuedCount - 1);
+              if (state.queuedCount === 0) state.queuedPreview = '';
+              if ((currentSessionIdRef.current || '__default__') === streamKey) {
+                setQueuedCount(state.queuedCount);
+                setQueuedPreview(state.queuedPreview);
+              }
             }
             applyStreamEntries((prev) => [
               ...prev.map((item) =>
                 item.kind === 'assistant' && item.data.id === finishedId
                   ? {
                       kind: 'assistant' as const,
-                      data: { ...item.data, status: 'done' as const, finishedAt: Date.now() },
+                      data: {
+                        ...item.data,
+                        status: interrupted ? ('aborted' as const) : ('done' as const),
+                        interrupted,
+                        finishedAt: Date.now(),
+                      },
                     }
                   : item
               ),
@@ -794,7 +947,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               finishedAt: Date.now(),
             }));
             break;
-          case 'done':
+          case 'done': {
             updateTurn(activeTurnId, (t) => ({
               ...t,
               status: payload.aborted
@@ -804,7 +957,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
                 : 'done',
               finishedAt: Date.now(),
             }));
+            // 立即清掉侧栏「生成中」：不等 streamChat Promise 收尾
+            // （wasm defer 清理/落盘 + loadSessions），否则切走后旧对话
+            // 的生成中徽标会滞后。有排队 followup 待续跑时保持生成中。
+            if (!followUpQueuesRef.current.get(streamKey)?.length) {
+              state.finished = true;
+              syncStreamingIds();
+            }
             break;
+          }
         }
       };
 
@@ -859,15 +1020,22 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           }));
         }
       } finally {
-        streamsRef.current.delete(streamKey);
+        // done 后用户可能已开新流覆盖同一 key：旧流收尾不能删掉新流，
+        // 排队 followup 留给新流的 finally 续跑，也不能清新流的交互卡。
+        const isCurrentStream = streamsRef.current.get(streamKey) === state;
+        if (isCurrentStream) {
+          streamsRef.current.delete(streamKey);
+        }
         syncStreamingIds();
         let nextQueued: QueuedFollowUp | undefined;
-        const q = followUpQueuesRef.current.get(streamKey);
-        if (q && q.length > 0) {
-          nextQueued = q.shift();
-          if (q.length === 0) followUpQueuesRef.current.delete(streamKey);
+        if (isCurrentStream) {
+          const q = followUpQueuesRef.current.get(streamKey);
+          if (q && q.length > 0) {
+            nextQueued = q.shift();
+            if (q.length === 0) followUpQueuesRef.current.delete(streamKey);
+          }
         }
-        if ((currentSessionIdRef.current || '__default__') === streamKey) {
+        if (isCurrentStream && (currentSessionIdRef.current || '__default__') === streamKey) {
           setPendingConfirm(null);
           setPendingAsk(null);
           setPendingPlan(null);
@@ -1017,12 +1185,13 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     async (overrideText?: string, overrideAttachments?: Attachment[]) => {
       const text = (overrideText ?? '').trim();
       // 「先问清再做」开启且空闲时走访谈；生成中的插话/排队、带附件发送仍走普通 chat
+      const activeStream = streamsRef.current.get(currentSessionIdRef.current || '__default__');
       if (
         interviewMode &&
         text &&
         overrideAttachments === undefined &&
         attachments.length === 0 &&
-        !streamsRef.current.has(currentSessionIdRef.current || '__default__') &&
+        (!activeStream || activeStream.finished) &&
         !interviewRef.current
       ) {
         await startInterview(text);
@@ -1126,6 +1295,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       masterModeLocked,
       setMasterMode,
       liveSteps,
+      presenterView,
+      presenterDegraded,
       lastDryRun,
       attachments,
       setAttachments,
@@ -1166,6 +1337,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       masterModeLocked,
       setMasterMode,
       liveSteps,
+      presenterView,
+      presenterDegraded,
       lastDryRun,
       attachments,
       uploadingAttachments,

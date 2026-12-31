@@ -18,6 +18,7 @@ import (
 
 	agent2 "github.com/flint-way/core/agent"
 	"github.com/flint-way/web/internal/extract"
+	"github.com/flint-way/web/internal/presenterwire"
 	"github.com/flint-way/web/internal/runtime"
 )
 
@@ -1111,6 +1112,11 @@ func (b *wasmBridge) startChatStream(requestJSON string, onEvent func(eventName,
 	}
 	defer releaseRunner()
 
+	// presenter 投影：审批/排队/步骤/打断走 core 桥增量（事件名
+	// presenter），正文 delta 不进投影（冷热分离）。
+	unsubPresenter := presenterwire.Attach(runner, sendEvent)
+	defer unsubPresenter()
+
 	unsub := runner.Subscribe(func(ev agent2.Event) {
 		switch ev.Type {
 		case agent2.EventTool:
@@ -1133,7 +1139,11 @@ func (b *wasmBridge) startChatStream(requestJSON string, onEvent func(eventName,
 			sendEvent("steps", map[string]any{"steps": ev.Data})
 		case agent2.EventInputInjected:
 			if in, ok := ev.Data.(agent2.QueuedInput); ok {
+				// mode 供前端区分打断（steer/preempt）与正常排队注入
+				// （inject/followup），前者上一轮须标记「已被打断」。
 				sendEvent("injected", map[string]any{
+					"id":          in.ID,
+					"mode":        in.Mode,
 					"message":     in.Message,
 					"attachments": in.Attachments,
 				})

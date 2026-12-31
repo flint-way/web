@@ -5,6 +5,7 @@ import { useFlintway } from '@/store/useFlintwayStore';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { cn, formatMaybeJSON } from '@/lib/utils';
 import type { ProactiveMessageData } from '@/lib/types';
+import { headApproval, pendingApprovals, refPreview } from '@/lib/presenter';
 
 const CARD_CLASS =
   'fw-msg-in rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-card)]';
@@ -168,20 +169,42 @@ function tierBadgeClass(tier: string): string {
   return 'bg-[var(--bg-elevated)] text-[var(--text-muted)]';
 }
 
-/** 工具调用审批卡片：先讲人话，原始参数默认折叠。 */
+/** 工具调用审批卡片：先讲人话，原始参数默认折叠。
+ * 队列/状态以 presenter 投影队首为准（rememberable 由投影决定，
+ * L2 不提供「总是允许」）；完整参数经 confirm 事件回源，投影只
+ * 带截断预览——回源缺失时诚实标注降级，不假装参数完整。 */
 export function ConfirmCard() {
-  const { pendingConfirm, submitConfirm } = useFlintway();
+  const { pendingConfirm, submitConfirm, presenterView, presenterDegraded } = useFlintway();
   const [submitting, setSubmitting] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [dismissedId, setDismissedId] = useState('');
+  const head = headApproval(presenterView);
+  const headTool = head?.kind === 'tool' ? head : null;
+  const pendingCount = pendingApprovals(presenterView).length;
+  // 投影审批 ID = 工具 call ID，回源 payload 按 tool_call_id 对账；
+  // 无投影（旧后端）时直接用回源 payload。
+  const legacy =
+    pendingConfirm &&
+    (!headTool ||
+      pendingConfirm.confirm_id === headTool.id ||
+      pendingConfirm.tool_call_id === headTool.id)
+      ? pendingConfirm
+      : null;
+  const toolName = headTool?.tool_name || legacy?.name || '';
+  const argsRaw = legacy?.arguments || '';
   const summary = useMemo(
-    () => (pendingConfirm ? summarizeConfirm(pendingConfirm.name, pendingConfirm.arguments) : null),
-    [pendingConfirm]
+    () => (toolName ? summarizeConfirm(toolName, argsRaw) : null),
+    [toolName, argsRaw]
   );
-  if (!pendingConfirm || !summary) return null;
+  const activeId = headTool?.id || legacy?.confirm_id || '';
+  if (!activeId || activeId === dismissedId || !summary) return null;
+  // 有投影但队首不是工具审批（计划审批在前）：工具卡不抢队
+  if (presenterView && head && !headTool) return null;
 
   const act = async (approved: boolean, alwaysAllow = false) => {
     if (submitting) return;
     setSubmitting(true);
+    setDismissedId(activeId);
     try {
       await submitConfirm(approved, alwaysAllow);
     } finally {
@@ -189,14 +212,21 @@ export function ConfirmCard() {
     }
   };
 
-  const tier = pendingConfirm.tier_label || pendingConfirm.tier || '';
+  const tier = legacy?.tier_label || headTool?.risk_tier || legacy?.tier || '';
+  const rememberable = headTool ? Boolean(headTool.rememberable) : tier !== 'L2_CRITICAL';
+  const argsPreview = refPreview(headTool?.args_ref);
 
   return (
     <div className={CARD_CLASS}>
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <ShieldAlert className="h-4 w-4 text-[var(--accent)]" />
         <span className="text-xs font-semibold text-[var(--text-primary)]">需要确认</span>
-        <span className="font-mono text-[11px] text-[var(--text-muted)]">{pendingConfirm.name}</span>
+        <span className="font-mono text-[11px] text-[var(--text-muted)]">{toolName}</span>
+        {pendingCount > 1 && (
+          <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 text-[10px] text-[var(--text-muted)]">
+            待确认 1/{pendingCount}
+          </span>
+        )}
         {tier && (
           <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-medium', tierBadgeClass(tier))}>
             {tier}
@@ -208,7 +238,9 @@ export function ConfirmCard() {
         {summary.action}
       </div>
       <div className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-        {summary.impact}{pendingConfirm.reason && !/风控|阈值|tier/i.test(pendingConfirm.reason) ? ` ${pendingConfirm.reason}` : ''}
+        {summary.impact}
+        {headTool?.summary && headTool.summary !== summary.action ? ` ${headTool.summary}` : ''}
+        {legacy?.reason && !/风控|阈值|tier/i.test(legacy.reason) ? ` ${legacy.reason}` : ''}
       </div>
 
       {summary.details.length > 0 && (
@@ -239,7 +271,18 @@ export function ConfirmCard() {
         </pre>
       )}
 
-      {pendingConfirm.arguments && (
+      {!argsRaw && argsPreview && (
+        <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] px-3 py-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
+          参数预览（截断）：<span className="font-mono break-all">{argsPreview}</span>
+          <span className="mt-1 block">完整参数未回源到本页，刷新或切走后只能看摘要；完整内容需桌面端查看。</span>
+        </div>
+      )}
+      {presenterDegraded && (
+        <div className="mt-2 text-[11px] text-[var(--text-muted)]">
+          投影降级：{presenterDegraded}（已回退旧事件渲染）
+        </div>
+      )}
+      {argsRaw && (
         <div className="mt-3">
           <button
             type="button"
@@ -254,7 +297,7 @@ export function ConfirmCard() {
           </button>
           {detailsOpen && (
             <pre className="mt-2 max-h-40 overflow-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] px-3 py-2 font-mono text-[11px] leading-relaxed text-[var(--text-secondary)]">
-              {formatMaybeJSON(pendingConfirm.arguments)}
+              {formatMaybeJSON(argsRaw)}
             </pre>
           )}
         </div>
@@ -269,14 +312,16 @@ export function ConfirmCard() {
         >
           拒绝
         </button>
-        <button
-          type="button"
-          disabled={submitting}
-          onClick={() => void act(true, true)}
-          className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-        >
-          本会话总是允许
-        </button>
+        {rememberable && (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => void act(true, true)}
+            className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+          >
+            本会话总是允许
+          </button>
+        )}
         <button
           type="button"
           disabled={submitting}
@@ -290,12 +335,22 @@ export function ConfirmCard() {
   );
 }
 
-/** 计划审批卡片（pendingPlan）：批准执行 / 带反馈提出修改。 */
+/** 计划审批卡片：队列位置以 presenter 投影为准，计划全文经
+ * plan 事件回源；回源缺失时只剩投影预览，标注降级。 */
 export function PlanApprovalCard() {
-  const { pendingPlan, submitPlan } = useFlintway();
+  const { pendingPlan, submitPlan, presenterView } = useFlintway();
   const [feedback, setFeedback] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  if (!pendingPlan) return null;
+  const [dismissedId, setDismissedId] = useState('');
+  const head = headApproval(presenterView);
+  const headPlan = head?.kind === 'plan' ? head : null;
+  // 计划审批 ID 由桥生成、与回源 plan_id 不同源：队首即当前阻塞
+  // 的计划审批，按队首对账（同一时刻只有一个计划审批在等）。
+  const legacy = pendingPlan || null;
+  const activeId = headPlan?.id || legacy?.plan_id || '';
+  if (!activeId || activeId === dismissedId) return null;
+  if (presenterView && head && !headPlan) return null;
+  const planText = legacy?.plan || refPreview(headPlan?.args_ref);
 
   const act = async (approved: boolean) => {
     if (submitting) return;
@@ -304,6 +359,7 @@ export function PlanApprovalCard() {
       return;
     }
     setSubmitting(true);
+    setDismissedId(activeId);
     try {
       await submitPlan(approved, feedback.trim());
       setFeedback('');
@@ -317,15 +373,20 @@ export function PlanApprovalCard() {
       <div className="mb-2 flex items-center gap-2">
         <ClipboardCheck className="h-4 w-4 text-[var(--accent)]" />
         <span className="text-xs font-semibold text-[var(--text-primary)]">计划待确认</span>
-        {pendingPlan.phase && (
+        {legacy?.phase && (
           <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 text-[10px] text-[var(--text-muted)]">
-            {pendingPlan.phase}
+            {legacy.phase}
           </span>
         )}
       </div>
-      {pendingPlan.plan && (
+      {planText && (
         <div className="mb-3 max-h-72 overflow-auto text-[13px] leading-relaxed">
-          <MarkdownRenderer content={pendingPlan.plan} />
+          <MarkdownRenderer content={planText} />
+          {!legacy?.plan && (
+            <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+              计划全文未回源到本页，以上为投影预览；完整计划需桌面端查看。
+            </div>
+          )}
         </div>
       )}
       <input

@@ -52,6 +52,43 @@ export function describeDryRunPhase(ev: DryRunEventData): string {
   }
 }
 
+/**
+ * injected 事件是否意味着上一轮被打断：steer/preempt 都是插话打断；
+ * inject/followup 是正常排队注入，上一轮算完成。旧后端不带 mode 时，
+ * 主人模式下发出的插话（web 唯一入队路径）同样按打断处理。
+ */
+export function isInterruptedInjection(mode: unknown, masterMode: boolean): boolean {
+  if (mode === 'steer' || mode === 'preempt') return true;
+  if (mode === 'inject' || mode === 'followup') return false;
+  return masterMode;
+}
+
+// core 落盘半截回复时追加的标记（loop.go）：[已打断]=抢占、
+// [已转向处理新指示]=steer、[已中断]=手动停止。历史重载时据此恢复状态，
+// 否则切走再切回，被打断的空正文回复又会显示成「已完成」。
+const INTERRUPTED_MARKERS = ['[已打断]', '[已转向处理新指示]'];
+const ABORTED_MARKERS = ['[已中断]'];
+
+function finalizeHistoryTurn(turn: AssistantTurnData, followedByUser: boolean): AssistantTurnData {
+  const trimmed = turn.content.trimEnd();
+  for (const marker of [...INTERRUPTED_MARKERS, ...ABORTED_MARKERS]) {
+    if (trimmed.endsWith(marker)) {
+      return {
+        ...turn,
+        content: trimmed.slice(0, -marker.length).trimEnd(),
+        status: 'aborted',
+        interrupted: INTERRUPTED_MARKERS.includes(marker),
+      };
+    }
+  }
+  if (!trimmed) {
+    // 无正文的 assistant 轮次不可能是正常完成（core 对空响应报错）：
+    // 后面跟着新用户消息说明是被插话打断，位于末尾则是被停止。
+    return { ...turn, status: 'aborted', interrupted: followedByUser };
+  }
+  return turn;
+}
+
 export function mapHistoryMessages(msgs: ViewMessage[]): ChatEntry[] {
   const out: ChatEntry[] = [];
   let userTurnCount = 0;
@@ -60,9 +97,9 @@ export function mapHistoryMessages(msgs: ViewMessage[]): ChatEntry[] {
   let lastUserAttachments: ViewMessage['attachments'] = [];
   let pendingTurn: AssistantTurnData | null = null;
 
-  const flushPending = () => {
+  const flushPending = (followedByUser = false) => {
     if (pendingTurn) {
-      out.push({ kind: 'assistant', data: pendingTurn });
+      out.push({ kind: 'assistant', data: finalizeHistoryTurn(pendingTurn, followedByUser) });
       pendingTurn = null;
     }
   };
@@ -70,7 +107,7 @@ export function mapHistoryMessages(msgs: ViewMessage[]): ChatEntry[] {
   for (let i = 0; i < msgs.length; i++) {
     const m = msgs[i];
     if (m.role === 'user') {
-      flushPending();
+      flushPending(true);
       lastUserTurnIndex = userTurnCount;
       userTurnCount += 1;
       lastUserPrompt = m.content || '';
