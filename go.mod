@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/charmbracelet/log v1.0.0
-	github.com/flint-way/core v0.0.0-20261231003603-ed1df3a5ec3b
+	github.com/flint-way/core v0.0.0-20261231005254-4ee14457c1c8
 	github.com/joho/godotenv v1.5.1
 )
 
@@ -62,4 +62,3 @@ require (
 	golang.org/x/text v0.42.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
-

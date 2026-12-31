@@ -8,6 +8,8 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import type { ThemePreference, WebRuntimeSettings } from '@/lib/types';
+import { CapabilityListSection, RemoteMcpSection } from './WebCapabilities';
+import { proxyTokenWarning } from '@/lib/oauthToken';
 
 const THEME_OPTIONS: Array<{ id: ThemePreference; label: string; icon: typeof Sun }> = [
   { id: 'system', label: '跟随系统', icon: Monitor },
@@ -207,6 +209,11 @@ export function SettingsPane() {
             <div className="text-[11px] text-[var(--text-muted)]">
               可选 CORS 代理前缀（支持 <code className="font-mono">{'{url}'}</code> 占位符或自动拼接 <code className="font-mono">?url=</code>），用于绕过目标网页跨域限制。
             </div>
+            {proxyTokenWarning(webSettings.web_fetch_proxy_url) && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                {proxyTokenWarning(webSettings.web_fetch_proxy_url)}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3">
@@ -245,6 +252,10 @@ export function SettingsPane() {
           </div>
         </div>
       </div>
+
+      <CapabilityListSection />
+
+      <RemoteMcpSection />
 
       <div className="space-y-2.5">
         <div className="text-xs font-semibold text-[var(--text-primary)]">快捷键参考</div>

@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Loader2, RotateCw } from 'lucide-react';
-import { Toaster } from 'sonner';
+import { Toaster, toast } from 'sonner';
+import {
+  clearPendingOAuth,
+  exchangeCodeForToken,
+  loadPendingOAuth,
+  oauthTokenVault,
+} from '@/lib/oauthToken';
 import { extractArtifactsFromContent } from '@flint-way/utils';
 import { wasmBridge, type WasmStatusSnapshot } from '@/lib/wasmBridge';
 import { FlintwayProvider, useFlintway } from '@/store/useFlintwayStore';
@@ -98,6 +104,42 @@ function WorkspaceShell() {
 
 export default function App() {
   const [wasmState, setWasmState] = useState<WasmStatusSnapshot>(() => wasmBridge.getStatus());
+
+  // 远程 MCP OAuth PKCE 回调：校验 state 后换 token，默认纯内存，
+  // 仅授权前显式勾选才进 sessionStorage；处理完清掉 URL 参数。
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const state = params.get('state');
+    if (!code || !state) return;
+    const pending = loadPendingOAuth();
+    window.history.replaceState(null, '', window.location.pathname);
+    if (!pending || pending.state !== state) {
+      clearPendingOAuth();
+      toast.error('远程 MCP 授权回调校验失败（state 不匹配或已过期），请重新授权。');
+      return;
+    }
+    void exchangeCodeForToken({
+      tokenEndpoint: pending.tokenEndpoint,
+      code,
+      codeVerifier: pending.codeVerifier,
+      clientId: pending.clientId,
+      redirectUri: pending.redirectUri,
+      resource: pending.endpoint,
+    })
+      .then((record) => {
+        const mode = oauthTokenVault.set(pending.endpoint, record, {
+          rememberInSession: pending.rememberInSession,
+        });
+        toast.success(
+          mode === 'session'
+            ? '远程 MCP 授权成功，token 已存入本标签页 sessionStorage。'
+            : '远程 MCP 授权成功，token 只保存在页面内存，刷新后需重新授权。'
+        );
+      })
+      .catch((e: Error) => toast.error(e.message))
+      .finally(() => clearPendingOAuth());
+  }, []);
 
   useEffect(() => {
     syncInitialTheme();

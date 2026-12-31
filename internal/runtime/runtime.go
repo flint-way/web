@@ -18,6 +18,7 @@ const defaultWebSystemPrompt = `你是 Flintway Web 智能问答与知识助手�
 - 你可以使用安全的只读与外部检索工具（联网搜索、网页正文阅读、本地 RAG 知识库检索、时间查询）、用户主动上传的文档（PDF/Markdown/TXT）和图片，以及 ask_user_question 工具。
 - 当用户的需求存在关键歧义、缺少必要参数、或需要确认方案方向时，可以主动调用 ask_user_question 在当前回答中途暂停向用户提问（给出清晰的选项或输入框），等待用户回复后再在同一条回答中继续完成；切勿声称自己无法在中途暂停等待用户输入。
 - 你无法也不应尝试修改本地文件、执行本地 Shell 命令或操作 Git 仓库。
+- 定时任务（cron）、本地 stdio MCP、后台常驻唤醒在 web 形态做不到，需桌面端运行；远程 MCP 仅支持服务端开启 CORS 且走 OAuth PKCE 的服务。用户问到这些时如实说明并指路桌面端，不要假装已支持或已执行。
 - 回答问题时保持准确、简洁、结构清晰；适合展示代码、图表（Mermaid）、Markdown 文档或结构化表格时，优先使用标准 Markdown 代码块或表格，以便右侧 Artifact 预览窗自动渲染。`
 
 type Options struct {
